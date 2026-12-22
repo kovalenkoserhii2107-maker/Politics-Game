@@ -42,6 +42,7 @@ class MapEngine {
         this.cullLabels = [];
         this.cullCities = [];
         this.cullBadges = [];
+        this.cullSeas = [];
         this.badges = [];
 
         this.buildLayers();
@@ -482,7 +483,7 @@ class MapEngine {
         const x1 = this.camX - padX, x2 = this.camX + this.rect.width / k + padX;
         const y1 = this.camY - padY, y2 = this.camY + this.rect.height / k + padY;
 
-        for (const list of [this.cullRegions, this.cullLabels, this.cullCities, this.cullBadges]) {
+        for (const list of [this.cullRegions, this.cullLabels, this.cullCities, this.cullBadges, this.cullSeas]) {
             for (const item of list) {
                 const visible = item.x + item.w >= x1 && item.x <= x2
                              && item.y + item.h >= y1 && item.y <= y2;
@@ -1334,10 +1335,13 @@ class MapEngine {
             frag.appendChild(p);
             this.seaZones.set(id, p);
         }
-        const borders = document.createElementNS(ns, 'path');
-        borders.setAttribute('class', 'sea-borders');
-        borders.setAttribute('d', SeasDB.borders || '');
-        frag.appendChild(borders);
+        for (const chunk of MapEngine.seaBorderChunks(SeasDB.borders || '')) {
+            const borders = document.createElementNS(ns, 'path');
+            borders.setAttribute('class', 'sea-borders');
+            borders.setAttribute('d', chunk.d);
+            frag.appendChild(borders);
+            this.cullSeas.push({ el: borders, x: chunk.x, y: chunk.y, w: chunk.w, h: chunk.h, vis: true });
+        }
         this.seaZoneLayer.appendChild(frag);
         for (const z of Object.values(SeasDB.zones)) {
             if (!z.head) continue;
@@ -1347,6 +1351,26 @@ class MapEngine {
             g.innerHTML = `<g class="badge-inner"><text y="-15">${z.sea}</text></g>`;
             this.seaLayer.appendChild(g);
         }
+    }
+
+    // Границы морей — кусками по квадратам карты: рисуются только видимые.
+    // Одной линией на весь мир браузер пересчитывал её штрихи каждый кадр,
+    // и карта двигалась в полтора раза медленнее.
+    static seaBorderChunks(d, cell = 60) {
+        const chunks = new Map();
+        for (const line of d.split('M')) {
+            const n = line.match(/-?\d+(?:\.\d+)?/g);
+            if (!n) continue;
+            const key = `${Math.floor(n[0] / cell)}:${Math.floor(n[1] / cell)}`;
+            let c = chunks.get(key);
+            if (!c) chunks.set(key, c = { d: '', x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity });
+            c.d += 'M' + line;
+            for (let i = 0; i + 1 < n.length; i += 2) {
+                c.x1 = Math.min(c.x1, +n[i]); c.x2 = Math.max(c.x2, +n[i]);
+                c.y1 = Math.min(c.y1, +n[i + 1]); c.y2 = Math.max(c.y2, +n[i + 1]);
+            }
+        }
+        return [...chunks.values()].map(c => ({ d: c.d, x: c.x1, y: c.y1, w: c.x2 - c.x1, h: c.y2 - c.y1 }));
     }
 
     // Подсветка морей, куда эскадра дойдёт за ход (null — снять).
