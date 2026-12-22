@@ -3,8 +3,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 function engine(){
  const values=new Map();let seed=123456;const math=Object.create(Math);math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};const context=vm.createContext({console,Date,Math:math,structuredClone,localStorage:{setItem:(k,v)=>values.set(k,v),getItem:k=>values.get(k)||null,removeItem:k=>values.delete(k),key:i=>[...values.keys()][i]??null,get length(){return values.size;}}});
- for(const file of ['data/CountriesDB','data/RegionsDB','data/NeighborsDB','data/CitiesDB','data/SeasDB','UnitsDB','Tech','Economy','Diplomacy','Missions','Score','Events','Unrest','Trade','Council','Nuclear','World','Credit','Shipping','Navy','GameData','AI','Finance','GameLoop'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../js',file+'.js'),'utf8'),context);
- return Object.assign(vm.runInContext('({SeasDB,Credit,BOND,IMF,Shipping,SHIPPING,STRAITS,Navy,NAVY,SHIPS,GameData,AI,SaveGame,GameLoop,RegionsDB,UnitsDB,DEVELOPMENT,POLICIES,Economy,RESOURCES,ECONOMY,Tech,TECH_TREE,MODERNIZATION,Diplomacy,DIPLOMACY,Missions,MISSION_KINDS,MISSION_RULES,Score,GOALS,Events,EVENTS,DEBT,CYCLES,INFRA,Unrest,REVOLT,Trade,Council,COUNCIL,RULES,Nuclear,NUCLEAR,World,WORLD,TRAITS})',context),{localStorage:context.localStorage});
+ for(const file of ['data/CountriesDB','data/RegionsDB','data/NeighborsDB','data/CitiesDB','data/SeasDB','UnitsDB','Tech','Economy','Diplomacy','Missions','Score','Events','Unrest','Trade','Council','Nuclear','World','Credit','Grand','Shipping','Navy','GameData','AI','Finance','GameLoop'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../js',file+'.js'),'utf8'),context);
+ return Object.assign(vm.runInContext('({SeasDB,Grand,GRAND,GRAND_RULES,Credit,BOND,IMF,Shipping,SHIPPING,STRAITS,Navy,NAVY,SHIPS,GameData,AI,SaveGame,GameLoop,RegionsDB,UnitsDB,DEVELOPMENT,POLICIES,Economy,RESOURCES,ECONOMY,Tech,TECH_TREE,MODERNIZATION,Diplomacy,DIPLOMACY,Missions,MISSION_KINDS,MISSION_RULES,Score,GOALS,Events,EVENTS,DEBT,CYCLES,INFRA,Unrest,REVOLT,Trade,Council,COUNCIL,RULES,Nuclear,NUCLEAR,World,WORLD,TRAITS})',context),{localStorage:context.localStorage});
 }
 test('casualties are invariant under splitting an attack into orders',()=>{
  const {GameData}=engine();const fight=split=>{const d=new GameData('UA',{scenario:'war2024'});for(const id of ['UA-2','RU-62']){d.regions[id].army=d.emptyArmy();d.regions[id].army.infantry=10;}
@@ -1798,4 +1798,74 @@ test('replay: a turn films own marches and battles, allied fights, visible fleet
     assert.ok(!far.some(s => s.t === 'battle' || s.t === 'march'));
     assert.ok(far.some(s => s.t === 'flip' && s.to === 'RU-62'));
     assert.ok(!('scenes' in d.serialize()));
+});
+
+test('grand projects: paid by turns, effects last, two at once, order in space, stalls without money, saved', () => {
+    const { GameData, Grand, GRAND, GRAND_RULES } = engine();
+    const d = new GameData('DE', { goal: 'peace' });
+    const de = d.countries.DE;
+    de.money = 5e9;
+    assert.equal(d.act('startGrand', 'orbit').ok, false, 'сначала спутник');
+    // цена не зависит от ставки налога
+    const cost = Grand.cost(d, 'DE', 'rail'), rate = de.taxRate;
+    de.taxRate = 0.01;
+    assert.ok(Math.abs(Grand.cost(d, 'DE', 'rail') - cost) <= 2e5);
+    de.taxRate = rate;
+    const tax = d.countryBalance('DE').tax, expense = d.countryBalance('DE').expense;
+    assert.equal(d.act('startGrand', 'rail').ok, true);
+    assert.equal(d.act('startGrand', 'satellite').ok, true);
+    assert.equal(d.act('startGrand', 'health').ok, false, `не больше ${GRAND_RULES.PARALLEL}`);
+    const b = d.countryBalance('DE');
+    assert.equal(Math.round(b.expense - expense), Math.round(b.grand));
+    assert.ok(b.grand > 0);
+    const events = [];
+    for (let t = 0; t < GRAND.rail.turns; t++) { Grand.settle(d, 'DE', Grand.due(d, 'DE'), events); d.turn++; }
+    assert.ok(Grand.has(d, 'DE', 'rail') && Grand.has(d, 'DE', 'satellite'));
+    assert.ok(Math.abs(d.countryBalance('DE').tax / tax - GRAND.rail.tax) < 1e-9);
+    assert.ok(events.some(e => e.for === 'DE' && e.message.includes(GRAND.rail.name)));
+    // пустая казна: ни взноса, ни работ
+    assert.equal(d.act('startGrand', 'orbit').ok, true);
+    de.money = -1;
+    assert.equal(Grand.due(d, 'DE'), 0);
+    Grand.settle(d, 'DE', 0, events);
+    assert.equal(Grand.peek(d, 'DE').now[0].left, GRAND.orbit.turns);
+    assert.equal(d.act('stopGrand', 'orbit').ok, true);
+    const back = GameData.restore(JSON.parse(JSON.stringify(d.serialize())));
+    assert.equal(JSON.stringify(back.grand), JSON.stringify(d.grand));
+    const bad = d.serialize(); bad.grand = { DE: { done: { warp: 1 }, now: [], friends: 0 } };
+    assert.throws(() => GameData.restore(bad), /национальные проекты/);
+});
+
+test('peaceful victories: moon base is one for the world, friends must hold, prosperity needs no debt; reputation outlives the drift', () => {
+    const { GameData, Grand, GRAND_RULES, Diplomacy, Score } = engine();
+    const make = () => { const d = new GameData('DE', { goal: 'peace' }); d.countries.DE.money = 1e9; return d; };
+    // космос: первый построил — у остальных программа закрыта
+    let d = make();
+    Grand.of(d, 'DE').done = { satellite: 1, orbit: 2, flyby: 3 };
+    Grand.of(d, 'US').done = { satellite: 1, orbit: 2, flyby: 3 };
+    Grand.of(d, 'US').now = [{ id: 'moonbase', left: 5, pay: 1 }];
+    Grand.finish(d, 'DE', 'moonbase', []);
+    assert.equal(Grand.peek(d, 'US').now.length, 0);
+    assert.equal(Grand.check(d, 'US', 'moonbase').ok, false);
+    Score.checkEnd(d, []);
+    assert.equal(d.gameOver, true); assert.equal(d.winner, 'DE'); assert.equal(d.wonBy, 'space');
+    assert.equal(Score.verdict(d, 'DE').victory, true);
+    assert.equal(GameData.restore(JSON.parse(JSON.stringify(d.serialize()))).wonBy, 'space');
+    // дипломатия: репутация держит отношения, победа — после нескольких ходов подряд
+    d = make();
+    Grand.of(d, 'DE').done = { embassies: 1, fund: 1, expo: 1 };
+    for (let t = 0; t < 40; t++) Diplomacy.endTurn(d, []);
+    assert.equal(Diplomacy.relation(d, 'DE', 'BR'), 35);
+    assert.ok(Grand.friends(d, 'DE').n >= Grand.friends(d, 'DE').need);
+    for (let t = 1; t < GRAND_RULES.FRIENDS_TURNS; t++) { Score.checkEnd(d, []); assert.equal(d.gameOver, false); }
+    Score.checkEnd(d, []);
+    assert.equal(d.wonBy, 'world');
+    // дом: долг закрывает путь
+    d = make();
+    Grand.of(d, 'DE').done = { education: 1, health: 1, rail: 1, green: 1 };
+    for (const r of d.getCountryRegions('DE')) { r.development = { ...r.development, industry: 5, agro: 5, infra: 5 }; r.loyalty = 1; }
+    d.countries.DE.debt = 1e6;
+    assert.equal(Grand.achieved(d, 'DE'), null);
+    d.countries.DE.debt = 0;
+    assert.equal(Grand.achieved(d, 'DE'), 'home');
 });

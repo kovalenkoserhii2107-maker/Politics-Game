@@ -263,7 +263,9 @@
 .level-note { margin: 6px 0 0; color: var(--text-2); font-size: 0.8rem; line-height: 1.4; min-height: 2.2em; }
 
 /* загрузка партии из файла */
-.file-row { display: flex; justify-content: flex-end; margin-top: -4px; }
+.file-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: -4px; }
+@media (min-width: 900px) { #net-jump { display: none; } }
+@media (max-width: 560px) { .file-row .btn { flex: 1 1 0; padding-left: 8px; padding-right: 8px; } }
 .continue-text .migrated { color: var(--good); font-family: var(--font); }
 
 /* ---------- главная кнопка ---------- */
@@ -316,6 +318,11 @@
     .start-grid { grid-template-columns: 1fr; gap: 6px; }
     .picker { order: 0; }
     .setup { order: 1; }
+    /* сначала выбор страны; игра по Wi-Fi — ниже, пока её не открыли */
+    .start-grid { order: 1; }
+    .net-card { order: 2; }
+    .start-cta { order: 3; }
+    body.net-open .net-card { order: 0; }
 }
 @media (max-width: 560px) {
     .start-shell { padding-left: 12px; padding-right: 12px; gap: 12px; }
@@ -327,7 +334,7 @@
     .howto { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
     .howto li { grid-template-columns: 1fr; justify-items: center; row-gap: 4px; padding: 8px 4px; text-align: center; }
     .howto-ico { grid-row: auto; font-size: 1.2rem; }
-    .howto b { font-size: 0.68rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+    .howto b { font-size: 0.64rem; letter-spacing: -0.01em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
     .howto small { display: none; }
     .featured { grid-template-columns: 1fr 1fr; }
     .quick-country { min-height: 64px; padding: 10px; column-gap: 8px; }
@@ -402,7 +409,10 @@ body.net-guest-lobby .modes, body.net-guest-lobby .levels, body.net-lobby .extra
 body.net-searching .start-cta { display: none; }
 .goals { margin-top: 14px; }
 .segmented label:has(input:disabled) span { opacity: 0.4; cursor: not-allowed; }
-.goals .segmented { grid-template-columns: repeat(4, 1fr); }
+.goals .segmented { grid-template-columns: repeat(6, 1fr); }
+.goals .segmented label { grid-column: span 2; }
+.goals .segmented label:nth-child(n + 4) { grid-column: span 3; border-top: 1px solid var(--line-2); }
+.goals .segmented label:nth-child(4) span { border-left: 0; }
 /* сохранённые сетевые кампании */
 .net-campaigns { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; }
 .net-campaigns > .label { margin-bottom: 2px; }
@@ -418,3 +428,12 @@ body.net-searching .start-cta { display: none; }
 .net-campaign { position: relative; }
 .net-campaign .nc-text { padding-right: 40px; }
 .net-campaign .nc-del { position: absolute; top: 6px; right: 6px; min-height: 36px; border-color: transparent; color: var(--text-3); }
+/* компьютер: пока игру не открыли, Wi-Fi — одна строка, место нужно странам */
+@media (min-width: 900px) {
+    body:not(.net-open) .net-card { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 18px; padding-top: 10px; padding-bottom: 10px; }
+    body:not(.net-open) .net-card .net-head { margin: 0; }
+    body:not(.net-open) #net-body { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+    body:not(.net-open) #net-body > .label { margin: 0; }
+    body:not(.net-open) #net-body > input { width: 220px; margin: 0; }
+    body:not(.net-open) #net-body > div { margin: 0; flex: 0 1 340px; }
+}

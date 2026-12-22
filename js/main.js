@@ -163,6 +163,7 @@ class GameCore {
         if (action === 'open-diplo') { this.ui.hideModal('gov-modal'); this.openDiplomacy(); return; }
         if (action === 'open-straits') { this.ui.hideModal('finance-modal'); this.ui.hideModal('fleet-modal'); this.ui.showStraits(d); return; }
         if (action === 'open-fleet') { this.ui.showFleet(d, btn.dataset.region || null); return; }
+        if (action === 'open-grand') { this.ui.hideModal('gov-modal'); this.ui.hideModal('campaign-modal'); this.ui.showGrand(d); return; }
         if (action === 'open-strait') { this.ui.showStraits(d, btn.dataset.strait); return; }
         if (action === 'sea-show') {
             this.ui.hideModal('fleet-modal');
@@ -210,6 +211,23 @@ class GameCore {
                 : result.won ? `Восстание подавлено: гарнизон ${result.ours} против ${result.theirs}` : `Подавить не вышло: гарнизон ${result.ours} против ${result.theirs}. Нужно больше войск.`);
             this.map.refreshColors();
             this.afterStateChange();
+            return;
+        }
+        if (action === 'grand-start' || action === 'grand-stop') {
+            const id = btn.dataset.id, plan = GRAND[id];
+            const run = () => {
+                const result = d.act(action === 'grand-start' ? 'startGrand' : 'stopGrand', id);
+                if (!result.ok) { this.ui.toast(result.reason); return; }
+                this.ui.toast(action === 'grand-start' ? `${plan.icon} «${plan.name}»: работы начаты, ${plan.turns} ход.` : `«${plan.name}» остановлен`);
+                this.ui.renderGrand(d);
+                this.loop.updateTopBarUI();
+                SaveGame.save(d);
+            };
+            if (action === 'grand-start') { run(); return; }
+            this.ui.showDecision({
+                title: `Остановить «${plan.name}»?`, text: 'Вложенные деньги не вернутся, начинать придётся заново.',
+                accept: 'Остановить', decline: 'Продолжать', danger: true, onAccept: run, onDecline: () => {},
+            });
             return;
         }
         if (action.startsWith('fleet-')) {
@@ -813,7 +831,7 @@ class GameCore {
     onNewWorld(report) {
         this.cancelTargeting();
         this.ui.closePanel();
-        for (const id of ['diplo-modal', 'campaign-modal', 'gov-modal', 'finance-modal', 'straits-modal', 'fleet-modal', 'science-modal', 'decision-modal', 'trade-modal', 'regions-modal']) this.ui.hideModal(id);
+        for (const id of ['diplo-modal', 'campaign-modal', 'gov-modal', 'finance-modal', 'straits-modal', 'grand-modal', 'fleet-modal', 'science-modal', 'decision-modal', 'trade-modal', 'regions-modal']) this.ui.hideModal(id);
         this.loop.failed = false;
         this.loop.awaitingSummary = false;
         this.loop.stopReplay();
@@ -1521,6 +1539,7 @@ class GameCore {
             document.body.classList.toggle('net-lobby', !!net);
             document.body.classList.toggle('net-guest-lobby', !!net && net.role === 'guest');
             document.body.classList.toggle('net-searching', netView === 'search' || netView === 'busy');
+            document.body.classList.toggle('net-open', netView !== 'idle' || !!netNote);
             const note = netNote ? `<p class="net-note">${escape(netNote)}</p>` : '';
             if (netView === 'idle') {
                 const last = Net.lastGame();
@@ -1744,6 +1763,7 @@ class GameCore {
             }
             if (netView === 'busy') { netView = 'idle'; netNote = 'Не удалось открыть кампанию. Проверьте интернет и попробуйте ещё раз.'; renderNet(); }
         };
+        $('net-jump').addEventListener('click', () => $('net-box').scrollIntoView({ block: 'center', behavior: 'smooth' }));
         $('net-box').addEventListener('click', e => {
             const btn = e.target.closest('button');
             if (!btn) return;

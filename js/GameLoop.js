@@ -508,6 +508,8 @@ class GameLoop {
             badge.style.display = wars ? 'inline-flex' : 'none';
         }
         // дипломатия живёт во «Власти»: там же — сколько идёт войн
+        const grand = Grand.peek(this.data, player.id);
+        document.getElementById('gov-grand-note').textContent = grand && grand.now.length ? ` · идёт: ${grand.now.map(p => GRAND[p.id].icon).join(' ')}` : '';
         const note = document.getElementById('gov-war-note');
         if (note) note.textContent = wars ? ` · ⚔️ войн: ${wars}` : '';
     }

@@ -244,7 +244,7 @@ input[type=range] { accent-color: var(--accent); }
     background: rgba(17, 19, 23, 0.98); border: 1px solid var(--line-2); border-radius: var(--r);
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
 }
-.coach[hidden] { display: none; }
+.coach[hidden], .coach.tucked { display: none; }
 .coach .label { color: var(--accent-2); }
 .coach p { margin: 6px 0 6px; font-size: 0.93rem; line-height: 1.4; }
 .coach-actions { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: -6px; }
@@ -296,8 +296,8 @@ progress { accent-color: var(--accent); }
 @media (max-width: 768px) {
     /* обучение на телефоне — под верхней панелью, сообщения сдвигаются ниже */
     .coach { top: calc(60px + var(--safe-t)); bottom: auto; }
-    body.coach-on #toast { top: calc(190px + var(--safe-t)); }
-    body.coach-on #target-banner { top: calc(190px + var(--safe-t)); }
+    body.coach-on #toast { top: calc(218px + var(--safe-t)); }
+    body.coach-on #target-banner { top: calc(218px + var(--safe-t)); }
 
     /* телефон: подпись над значением, как на приборной панели */
     #top-bar .stats { align-items: flex-start; }
@@ -937,3 +937,24 @@ body.hotseat-handoff #ui-layer > :not(#hotseat-screen) { visibility: hidden; }
 .replay-nuke .ball { fill: #ff7a1a; }
 .replay-nuke .core { fill: #fff; }
 .replay-nuke .sign { fill: #facc15; font-size: 40px; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: rgba(0, 0, 0, 0.75); stroke-width: 5; }
+
+/* ---------- национальные проекты и мирный путь ---------- */
+.grand-card { background: var(--s1, var(--s2)); border: 1px solid var(--line); border-left: 3px solid var(--line-2); border-radius: var(--r); padding: 12px 14px; margin-bottom: 8px; }
+.grand-card.now { border-left-color: var(--warn); }
+.grand-card.done { border-left-color: var(--good); }
+.grand-card p { margin: 4px 0 8px; color: var(--text-2); font-size: 0.9rem; }
+.grand-card.done p { margin-bottom: 0; }
+.grand-card progress { width: 100%; }
+.grand-head, .grand-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.grand-foot span { min-width: 0; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.grand-foot small { color: var(--text-3); }
+.grand-foot small.neg { display: block; color: var(--text-2); }
+.grand-foot .mini-btn { flex: 0 0 auto; min-height: 44px; padding: 0 16px; }
+.peace-path { margin: 0 0 14px; text-align: left; }
+.peace-row { margin-top: 6px; font-size: 0.88rem; color: var(--text-2); }
+.peace-row.ok { color: var(--good); }
+.peace-row progress { display: block; width: 100%; height: 6px; margin-top: 3px; }
+.peace-row progress::-webkit-progress-value, .grand-card progress::-webkit-progress-value { background: var(--warn); }
+.peace-row progress::-moz-progress-bar, .grand-card progress::-moz-progress-bar { background: var(--warn); }
+.peace-row.ok progress::-webkit-progress-value { background: var(--good); }
+.peace-row.ok progress::-moz-progress-bar { background: var(--good); }

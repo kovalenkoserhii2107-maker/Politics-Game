@@ -218,12 +218,22 @@ class Diplomacy {
                 if (d.isHuman(me)) events.push({ type: 'diplomacy', for: me, message: `📜 Пакт о ненападении: ${d.countries[other].name} — срок истёк.` });
             }
         }
+        // Репутация (национальные проекты): отношения тянутся не к нулю, а к ней.
+        const known = new Map();
+        for (const cc of Object.keys(d.grand || {})) {
+            const standing = Grand.standing(d, cc);
+            if (!standing || !d.countries[cc].alive) continue;
+            known.set(cc, standing);
+            for (const c of Object.values(d.countries)) {
+                if (c.alive && c.playable && c.id !== cc && !(d.pairKey(cc, c.id) in d.relations)) d.relations[d.pairKey(cc, c.id)] = 0;
+            }
+        }
         for (const key of Object.keys(d.relations)) {
             const [a, b] = key.split('|');
             const rel = d.relations[key];
-            let target = 0;
+            let target = (known.get(a) || 0) + (known.get(b) || 0);
             if (key in d.alliances) target = 100;
-            else if (key in d.deals) target = 50;
+            else if (key in d.deals) target = Math.max(50, target);
             if (d.isAtWar(a, b)) target = -100;
             if (rel < target) Diplomacy.changeRelation(d, a, b, 1);
             else if (rel > target) Diplomacy.changeRelation(d, a, b, -1);
