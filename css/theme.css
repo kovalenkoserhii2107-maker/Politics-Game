@@ -211,7 +211,7 @@ summary {
 #confirm-action-btn.danger, #init-attack-btn, .action-btn.war, .mini-btn.war {
     background: var(--accent); color: #fff;
 }
-#init-move-btn, #init-disband-btn, .spy-btn, #spy-btn {
+#init-move-btn, #init-land-btn, #init-disband-btn, .spy-btn, #spy-btn {
     background: var(--s3); color: var(--text); border: 1px solid var(--line-2);
 }
 .action-btn.peace, .mini-btn.peace, #decision-accept, #gameover-new-btn {
@@ -958,3 +958,5 @@ body.hotseat-handoff #ui-layer > :not(#hotseat-screen) { visibility: hidden; }
 .peace-row progress::-moz-progress-bar, .grand-card progress::-moz-progress-bar { background: var(--warn); }
 .peace-row.ok progress::-webkit-progress-value { background: var(--good); }
 .peace-row.ok progress::-moz-progress-bar { background: var(--good); }
+
+.fl-soon summary { padding: 10px 0; color: var(--text-3); cursor: pointer; font-size: 0.88rem; }

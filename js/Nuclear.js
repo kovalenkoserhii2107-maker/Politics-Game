@@ -112,6 +112,11 @@ class Nuclear {
     }
 
     // --- удар ------------------------------------------------------------
+    // Влияние за удар: с ракетоносца у берега цели — вдвое меньше.
+    static price(d, cc, regionId, kind) {
+        return Math.round(NUCLEAR.KINDS[kind].influence * Navy.strikeFactor(d, cc, regionId));
+    }
+
     static canStrike(d, cc, regionId, kind, retaliation = false) {
         const k = NUCLEAR.KINDS[kind];
         const region = d.regions[regionId];
@@ -120,7 +125,8 @@ class Nuclear {
         if (d.cheatMode && cc !== d.playerCountry && region.owner === d.playerCountry) return { ok: false, reason: 'Режим бога защищает территории игрока' };
         if (!d.isAtWar(cc, region.owner)) return { ok: false, reason: 'Удар возможен только по стране, с которой идёт война' };
         if (!Nuclear.stock(d, cc)[kind]) return { ok: false, reason: `Нет готовых боеголовок: ${k.short}` };
-        if (!retaliation && c.influence < k.influence) return { ok: false, reason: `Нужно ${k.influence} влияния` };
+        const price = Nuclear.price(d, cc, regionId, kind);
+        if (!retaliation && c.influence < price) return { ok: false, reason: `Нужно ${price} влияния` };
         return { ok: true };
     }
 
@@ -144,7 +150,7 @@ class Nuclear {
         const victim = region.owner;
         const c = d.countries[cc];
         d.nuclear.arsenal[cc][kind]--;
-        if (!retaliation) c.influence -= k.influence;
+        if (!retaliation) c.influence -= Nuclear.price(d, cc, regionId, kind);
 
         const dead = Nuclear.hit(d, region, k.kill, k.people, k.ruin);
         d.film({ t: 'nuke', to: regionId, by: cc, kind, retaliation });

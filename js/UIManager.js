@@ -427,7 +427,7 @@ class UIManager {
         const stock = Nuclear.stock(data, player);
         const influence = data.countries[player].influence;
         const buttons = Object.entries(NUCLEAR.KINDS).filter(([kind]) => stock[kind] > 0).map(([kind, k]) =>
-            `<button class="mini-btn danger nuke-btn" data-action="nuke" data-kind="${kind}" data-region="${region.id}" ${influence < k.influence ? 'disabled' : ''}>${k.icon} ${k.name} · ${stock[kind]} шт. · ${k.influence} влияния</button>`).join('');
+            `<button class="mini-btn danger nuke-btn" data-action="nuke" data-kind="${kind}" data-region="${region.id}" ${influence < Nuclear.price(data, data.playerCountry, region.id, kind) ? 'disabled' : ''}>${k.icon} ${k.name} · ${stock[kind]} шт. · ${Nuclear.price(data, data.playerCountry, region.id, kind)} влияния</button>`).join('');
         return `<details class="nuke-panel"><summary>☢️ Ядерный удар</summary>
             <p class="hint">Армия области будет почти уничтожена, погибнет часть жителей, постройки разрушены, несколько ходов — заражение без налогов. Мир ответит: санкции на ${Nuclear.turns(NUCLEAR.SANCTION_TURNS)} без голосования и резкое ухудшение отношений со всеми.${Nuclear.isPower(data, region.owner) ? ' <b>У противника есть свой арсенал — ИИ ответит ударом.</b>' : ''}</p>
             <div class="nuke-actions">${buttons}</div></details>`;

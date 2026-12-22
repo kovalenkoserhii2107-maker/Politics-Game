@@ -1869,3 +1869,86 @@ test('peaceful victories: moon base is one for the world, friends must hold, pro
     d.countries.DE.debt = 0;
     assert.equal(Grand.achieved(d, 'DE'), 'home');
 });
+
+test('navy stage 3: landing needs ships at home and control of the sea, carries limited troops, pays a penalty; ships lost — troops stay', () => {
+    const { GameData, Navy, NAVY, SHIPS, SeasDB, Tech } = engine();
+    const setup = () => {
+        const d = new GameData('GB');
+        d.startWar('GB', 'IS');
+        const from = d.getCountryRegions('GB').find(r => Navy.seasOf(r.id).length);
+        const base = Navy.seasOf(from.id)[0];
+        from.army = d.emptyArmy(); from.army.tanks = 200;
+        return { d, from, base };
+    };
+    let { d, from, base } = setup();
+    assert.equal(Object.keys(Navy.landingTargets(d, from.id)).length, 0, 'без кораблей высадки нет');
+    // берём страну, до берега которой достаём
+    Navy.add(d, base, 'GB', { landing: 2 });
+    const near = new Set(d.getNeighbors(from.id));
+    const reach = new Set([base, ...Navy.reachable(d, 'GB', base, NAVY.LANDING_RANGE)].flatMap(z => Navy.shore(z)));
+    const goal = [...reach].map(id => d.regions[id]).find(r => r.owner !== 'GB' && !near.has(r.id) && d.countries[r.owner].playable && !d.isAtWar('GB', r.owner));
+    assert.ok(goal, 'есть берег в пределах высадки');
+    d.startWar('GB', goal.owner);
+    goal.army = d.emptyArmy(); goal.army.infantry = 1;
+    assert.ok(goal.id in Navy.landingTargets(d, from.id));
+    const room = 2 * SHIPS.landing.carry;
+    assert.equal(d.act('queueLanding', from.id, goal.id, { tanks: room + 1 }).ok, false, 'больше мест не поместится');
+    // оценка честна: с воды слабее, чем по суше
+    const wet = d.strikeEstimate(goal.id, { tanks: room }, from.id, true), dry = d.strikeEstimate(goal.id, { tanks: room }, from.id);
+    assert.ok(Math.abs(wet.attack / dry.attack - (1 - NAVY.LANDING_PENALTY)) < 1e-9);
+    assert.equal(d.act('queueLanding', from.id, goal.id, { tanks: room }).ok, true);
+    assert.equal(Navy.landingRoom(d, 'GB', base), 0);
+    assert.equal(GameData.restore(JSON.parse(JSON.stringify(d.serialize()))).orders.attacks[0].landing, base);
+    const { logs } = d.processOrders();
+    assert.equal(goal.owner, 'GB', 'берег взят');
+    assert.ok(goal.army.tanks > 0 && from.army.tanks === 200 - room);
+    assert.ok(logs.some(l => l.for === 'GB' && /Высадка с моря/.test(l.detail || '')));
+    // враг держит море — десант не выходит, войска целы
+    ({ d, from, base } = setup());
+    Navy.add(d, base, 'GB', { landing: 2 });
+    d.startWar('GB', goal.originalOwner);
+    d.regions[goal.id].army = d.emptyArmy();
+    assert.equal(d.act('queueLanding', from.id, goal.id, { tanks: 10 }).ok, true);
+    delete d.navy[base].GB;
+    const lost = d.processOrders().logs;
+    assert.notEqual(d.regions[goal.id].owner, 'GB');
+    assert.equal(from.army.tanks, 200);
+    assert.ok(lost.some(l => /Десант .* не вышел/.test(l.message)));
+});
+
+test('navy stage 3: nuclear submarines cross two seas, carriers see further, a missile submarine halves the strike price; new classes need tech and a big port', () => {
+    const { GameData, Navy, Nuclear, NUCLEAR, SeasDB, Tech, SHIPS } = engine();
+    const d = new GameData('GB');
+    const port = d.getCountryRegions('GB').find(r => Navy.seasOf(r.id).length);
+    const home = Navy.seasOf(port.id)[0];
+    port.development.port = 5;
+    d.countries.GB.money = 1e9;
+    for (const type of ['cruiser', 'nsub', 'carrier', 'ssbn']) {
+        assert.equal(Navy.buildable(d, port.id, type).ok, false, `${type} без технологии`);
+        Tech.grant(d.countries.GB, SHIPS[type].tech);
+        assert.equal(Navy.buildable(d, port.id, type).ok, true, type);
+    }
+    port.development.port = 3;
+    assert.equal(Navy.buildable(d, port.id, 'cruiser').ok, false, 'порт мал');
+    // два моря за ход — только если все корабли это умеют
+    const next = [...Navy.reachable(d, 'GB', home, 1)], far = [...Navy.reachable(d, 'GB', home, 2)].find(z => !next.includes(z));
+    Navy.add(d, home, 'GB', { nsub: 2, frigate: 1 });
+    assert.equal(d.act('moveFleet', home, far, { nsub: 1, frigate: 1 }).ok, false);
+    assert.equal(d.act('moveFleet', home, far, { nsub: 1, frigate: 0 }).ok, true);
+    d.processOrders();
+    assert.equal(Navy.fleet(d, far, 'GB').nsub, 1);
+    // авианосец видит дальше
+    const e = new GameData('GB');
+    const ocean = Object.keys(SeasDB.zones).find(z => SeasDB.zones[z].sea === 'Южная часть Тихого океана');
+    Navy.add(e, ocean, 'GB', { frigate: 1 });
+    const seen = Navy.sight(e, 'GB').size;
+    Navy.add(e, ocean, 'GB', { carrier: 1 });
+    assert.ok(Navy.sight(e, 'GB').size > seen);
+    // ракетоносец у берега цели
+    const target = 'US-1';
+    const coast = e.getCountryRegions('US').find(r => Navy.seasOf(r.id).length);
+    const full = Nuclear.price(e, 'GB', coast.id, 'atom');
+    assert.equal(full, NUCLEAR.KINDS.atom.influence);
+    Navy.add(e, Navy.seasOf(coast.id)[0], 'GB', { ssbn: 1 });
+    assert.equal(Nuclear.price(e, 'GB', coast.id, 'atom'), full / 2);
+});
