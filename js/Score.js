@@ -10,6 +10,7 @@ const GOALS = {
     domination: { name: 'Мировое господство', short: 'Господство', text: 'Победа — все области суверенных стран под одним флагом.' },
     turns30: { name: 'Партия на 30 ходов', short: '30 ходов', turns: 30, text: 'Через 30 ходов побеждает тот, чья держава выросла сильнее всех: земли, люди, экономика, наука, армия.' },
     turns60: { name: 'Партия на 60 ходов', short: '60 ходов', turns: 60, text: 'Через 60 ходов побеждает тот, чья держава выросла сильнее всех.' },
+    peace: { name: 'Мирный путь', short: 'Мирный путь', peace: true, text: 'Победа — первым пройти один из трёх путей: процветание дома, дружба большинства стран или база на Луне. Захват мира тоже считается.' },
     coop: { name: 'Вместе против мира', short: 'Вместе', share: 0.2, multiplayer: true, text: 'Все игроки — одна команда. Победа, когда вместе держите пятую часть областей мира.' },
 };
 
@@ -99,6 +100,18 @@ class Score {
             }
             return;
         }
+        if (goal.peace) {
+            for (const cc of alive) {
+                const path = Grand.achieved(d, cc);
+                if (!path || d.gameOver) continue;
+                d.gameOver = true;
+                d.outcome = 'victory';
+                d.winner = cc;
+                d.wonBy = path;
+                events.push({ message: `🕊️ Мирная победа: ${d.countries[cc].name} — «${GRAND_GROUPS[path].victory}».` });
+            }
+            return;
+        }
         if (!goal.turns || d.turn < goal.turns || !alive.length) return;
         // в сетевой игре соревнуются люди, в одиночной — со всем миром
         const pool = d.multiplayer ? alive : Object.keys(d.scoreStart || {}).filter(cc => d.countries[cc].alive);
@@ -136,6 +149,12 @@ class Score {
                     ? `${name} выросла сильнее всех за ${goal.turns} ходов: ${signed(gain)} очков.`
                     : `Победила ${winner}. ${name}: ${d.countries[cc].alive ? `${where}, ${signed(gain)} очков` : 'выбыла'}.`,
             };
+        }
+        if (goal.peace && d.winner && d.wonBy) {
+            const path = GRAND_GROUPS[d.wonBy].victory;
+            return d.winner === cc
+                ? { victory: true, title: `Победа: ${path}`, text: `${name} победила мирным путём на ${d.turn}-м ходу.` }
+                : { victory: false, title: 'Партия окончена', text: `${d.countries[d.winner].name} первой прошла мирный путь «${path}» на ${d.turn}-м ходу.` };
         }
         if (d.winner && d.winner !== cc) return { victory: false, title: 'Мировое господство', text: `${d.countries[d.winner].name} объединила мир под своим флагом на ${d.turn}-м ходу.` };
         if (d.winner === cc || (d.outcome === 'victory' && !d.winner)) {

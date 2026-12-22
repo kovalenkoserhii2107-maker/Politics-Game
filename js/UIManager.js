@@ -24,13 +24,14 @@ class UIManager {
         bind('close-gov-btn', () => this.hideModal('gov-modal'));
         bind('close-finance-btn', () => this.hideModal('finance-modal'));
         bind('close-straits-btn', () => this.hideModal('straits-modal'));
+        bind('close-grand-btn', () => this.hideModal('grand-modal'));
         bind('close-fleet-btn', () => this.hideModal('fleet-modal'));
         bind('close-history-btn', () => this.hideModal('history-modal'));
         bind('close-diplo-btn', () => this.hideModal('diplo-modal'));
         bind('close-science-btn', () => this.hideModal('science-modal'));
         bind('close-summary-btn', () => this.closeSummary());
 
-        for (const id of ['history-modal', 'gov-modal', 'finance-modal', 'straits-modal', 'fleet-modal', 'diplo-modal', 'campaign-modal', 'science-modal', 'chat-modal', 'stats-modal', 'regions-modal']) {
+        for (const id of ['history-modal', 'gov-modal', 'finance-modal', 'straits-modal', 'grand-modal', 'fleet-modal', 'diplo-modal', 'campaign-modal', 'science-modal', 'chat-modal', 'stats-modal', 'regions-modal']) {
             const modal = document.getElementById(id);
             if (modal) modal.addEventListener('click', e => { if (e.target === modal) this.hideModal(id); });
         }
@@ -703,6 +704,7 @@ class UIManager {
         this.hideModal('gov-modal');
         this.hideModal('finance-modal');
         this.hideModal('straits-modal');
+        this.hideModal('grand-modal');
         this.hideModal('fleet-modal');
         this.hideModal('diplo-modal');
         this.hideModal('campaign-modal');
@@ -1121,12 +1123,50 @@ class UIManager {
             const left = Math.max(0, goal.turns - data.turn);
             return `<div class="campaign-hero"><h3>${goal.name}</h3><strong>Осталось ходов: ${left}</strong><progress value="${Math.min(data.turn, goal.turns)}" max="${goal.turns}" aria-label="Ходы партии"></progress><p>${goal.text}</p></div>`;
         }
+        if (goal.peace) return `<div class="campaign-hero"><h3>${goal.name}</h3>${this.peacePaths(data)}<p>${goal.text}</p><button class="mini-btn" type="button" data-action="open-grand">🚀 Национальные проекты</button></div>`;
         if (goal.share) {
             const share = Score.humanShare(data);
             return `<div class="campaign-hero"><h3>${goal.name}</h3><strong>${(share * 100).toFixed(1)}% из ${Math.round(goal.share * 100)}%</strong><progress value="${share}" max="${goal.share}" aria-label="Общая цель"></progress><p>${goal.text}</p></div>`;
         }
         const p = data.campaignProgress();
         return `<div class="campaign-hero"><h3>${p.rank}</h3><strong>${p.controlled} / ${p.total}</strong><p>областей суверенных стран под вашим управлением · ${(p.share * 100).toFixed(1)}%</p><progress value="${p.controlled}" max="${p.total}" aria-label="Мировое господство"></progress><p>${goal.text}</p></div>`;
+    }
+
+    // Три мирных пути: каждый — столько же полос, сколько условий.
+    peacePaths(data) {
+        const paths = Grand.paths(data, data.playerCountry);
+        return Object.entries(GRAND_GROUPS).map(([key, group]) => `<div class="peace-path"><b>${group.victory}</b>${paths[key].map(row =>
+            `<div class="peace-row ${row.ok ? 'ok' : ''}"><span>${row.ok ? '✓ ' : ''}${this.escape(row.text)}</span><progress value="${row.share}" max="1" aria-label="${this.escape(row.text)}"></progress></div>`).join('')}</div>`).join('');
+    }
+
+    // --- национальные проекты ------------------------------------------------------
+    showGrand(data) {
+        this.closePanel();
+        this.showModal('grand-modal');
+        this.renderGrand(data);
+        document.getElementById('grand-content').scrollTop = 0;
+    }
+
+    renderGrand(data) {
+        const cc = data.playerCountry, g = Grand.peek(data, cc) || { done: {}, now: [] };
+        const due = Grand.due(data, cc), week = Grand.week(data, cc);
+        const off = data.gameOver ? 'disabled' : '';
+        const card = id => {
+            const plan = GRAND[id], now = g.now.find(p => p.id === id);
+            const head = `<div class="grand-head"><b>${plan.icon} ${plan.name}</b>${id in g.done ? '<span class="pos">✓ готово</span>' : ''}</div><p>${plan.text}</p>`;
+            if (id in g.done) return `<div class="grand-card done">${head}</div>`;
+            if (now) return `<div class="grand-card now">${head}<progress value="${plan.turns - now.left}" max="${plan.turns}" aria-label="Готовность"></progress>
+                <div class="grand-foot"><span>${this.money(now.pay)} за ход · ещё ${now.left} ход.</span><button class="mini-btn" type="button" data-action="grand-stop" data-id="${id}" ${off}>Остановить</button></div></div>`;
+            const check = Grand.check(data, cc, id), cost = Grand.cost(data, cc, id, week);
+            const why = check.ok ? '' : `<small class="neg">${this.escape(check.reason)}</small>`;
+            return `<div class="grand-card">${head}<div class="grand-foot"><span>${this.money(Math.ceil(cost / plan.turns))} за ход · ${plan.turns} ход.<small> всего ${this.money(cost)}</small>${why}</span>
+                <button class="mini-btn" type="button" data-action="grand-start" data-id="${id}" ${check.ok ? '' : 'disabled'}>Начать</button></div></div>`;
+        };
+        const net = data.countryBalance(cc);
+        document.getElementById('grand-content').innerHTML = `
+            <p class="hint">Программа идёт несколько ходов, платёж — каждый ход из бюджета, эффект остаётся навсегда. Одновременно — до ${GRAND_RULES.PARALLEL}. Баланс за ход сейчас: <b class="${net.income >= net.expense ? 'pos' : 'neg'}">${this.money(net.income - net.expense)}</b>${due ? `, на проекты уходит ${this.money(due)}` : ''}.</p>
+            ${data.goal === 'peace' ? `<div class="campaign-hero">${this.peacePaths(data)}</div>` : ''}
+            ${Object.entries(GRAND_GROUPS).map(([key, group]) => `<h3 class="section-title">${group.name}</h3>${Object.keys(GRAND).filter(id => GRAND[id].group === key).map(card).join('')}`).join('')}`;
     }
 
     // Таблица: кто сильнее вырос с начала партии. Люди — всегда в таблице.

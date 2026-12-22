@@ -86,6 +86,7 @@ class GameData {
         this.garrisons = {};        // войска в помощь союзнику: область → страна → войска
         Council.init(this);
         Credit.init(this);          // облигации и программы МВФ
+        Grand.init(this);           // национальные проекты
         Shipping.init(this);        // режимы проливов
         Navy.init(this);            // военный флот в морях
         this.diploEvents = [];      // что случилось в дипломатии между отчётами хода
@@ -1107,6 +1108,9 @@ class GameData {
         for (const country of Object.values(this.countries)) {
             if (!country.alive || !country.research) continue;
             country.research.remaining--;
+            // реформа образования: каждый четвёртый ход — за два
+            const boost = Grand.sum(this, country.id, 'research');
+            if (boost && this.turn % boost === 0) country.research.remaining--;
             if (country.research.remaining > 0) continue;
             const tech = TECH_TREE[country.research.id];
             Tech.grant(country, country.research.id);
@@ -1248,7 +1252,7 @@ class GameData {
         for (const order of this.orders.recon) {
             const region = this.getRegion(order.target);
             if (!region) continue;
-            if (Math.random() * 100 <= order.prob) {
+            if (Math.random() * 100 <= order.prob || Grand.has(this, order.country, 'satellite')) {
                 const until = new Date(this.currentDate);
                 until.setMonth(until.getMonth() + 1);
                 region.reconActiveUntil = until;
@@ -1657,7 +1661,7 @@ class GameData {
         let tax = 0, upkeep = 0, social = 0;
         if (!country || !this.regionsByCountry[countryId]?.length) {
             // interest обязателен: без него расходы страны с долгами — NaN
-            return { income: 0, expense: 0, tax, sales: 0, purchases: 0, upkeep, social, interest: 0, bonds: 0, imf: 0, shipping: 0, tolls: 0, transit: 0, navy: 0, trade: { lines: {} } };
+            return { income: 0, expense: 0, tax, sales: 0, purchases: 0, upkeep, social, interest: 0, bonds: 0, imf: 0, shipping: 0, tolls: 0, transit: 0, navy: 0, grand: 0, trade: { lines: {} } };
         }
         const policy = POLICIES[country.policy] || POLICIES.balanced;
         for (const region of this.getCountryRegions(countryId)) {
@@ -1670,7 +1674,7 @@ class GameData {
         for (const g of this.garrisonsOf(countryId)) upkeep += this.armyUpkeep(g.army);
         upkeep += Nuclear.upkeep(this, countryId);
         const cycle = Economy.cycle(this);
-        tax *= Economy.taxFactor(country) * Tech.factor(country, 'tax') * cycle.tax
+        tax *= Economy.taxFactor(country) * Tech.factor(country, 'tax') * Grand.factor(this, countryId, 'tax') * cycle.tax
             * (Unrest.civilWar(this, countryId) ? REVOLT.CIVIL_TAX : 1);
         const trade = Economy.projectTrade(this, countryId);
         // торговые договоры: продаём дороже, покупаем дешевле
@@ -1685,9 +1689,10 @@ class GameData {
         const tolls = country.lastTolls || 0;
         const transit = Math.round((trade.sales + trade.purchases) * Shipping.feeRate(this, countryId));
         const navy = Navy.upkeep(this, countryId);
+        const grand = Grand.due(this, countryId);
         return {
-            income: tax + sales + shipping + tolls, expense: upkeep + social + purchases + interest + bonds + imf + transit + navy,
-            tax, sales, purchases, upkeep, social, interest, bonds, imf, shipping, tolls, transit, navy, trade, tradeBonus: bonus,
+            income: tax + sales + shipping + tolls, expense: upkeep + social + purchases + interest + bonds + imf + transit + navy + grand,
+            tax, sales, purchases, upkeep, social, interest, bonds, imf, shipping, tolls, transit, navy, grand, trade, tradeBonus: bonus,
         };
     }
 
@@ -1727,6 +1732,9 @@ class GameData {
     cancelFleetMove(from, to, countryId = this.playerCountry) { return Navy.cancelMove(this, countryId, from, to); }
     seaRecon(zone, countryId = this.playerCountry) { return Navy.queueRecon(this, countryId, zone); }
     cancelSeaRecon(zone, countryId = this.playerCountry) { return this.gameOver ? { ok: false } : Navy.cancelRecon(this, countryId, zone); }
+
+    startGrand(id, countryId = this.playerCountry) { return Grand.start(this, countryId, id); }
+    stopGrand(id, countryId = this.playerCountry) { return Grand.stop(this, countryId, id); }
 
     issueBonds(amount, countryId = this.playerCountry) { return Credit.issueBonds(this, countryId, amount); }
     takeImf(countryId = this.playerCountry) { return Credit.takeImf(this, countryId); }
@@ -1799,6 +1807,7 @@ class GameData {
             country.influence = Math.min(RULES.INFLUENCE_MAX, country.influence + RULES.INFLUENCE_PER_TURN);
 
             Credit.settle(this, country.id, events);
+            Grand.settle(this, country.id, balance.grand, events);
 
             // Пустая казна: первый ход — предупреждение, дальше армия
             // разбегается тем сильнее, чем глубже дыра относительно
@@ -1821,11 +1830,12 @@ class GameData {
         for (const region of Object.values(this.regions)) {
             const country = this.countries[region.owner];
             const occupied = region.owner !== region.originalOwner;
-            const target = Math.min(1, Math.max(0.2, (occupied ? 0.8 : 1) + POLICIES[country.policy].loyalty + INFRA.LOYALTY * (region.development.infra || 0)
+            const target = Math.min(1, Math.max(0.2, (occupied ? 0.8 : 1) + POLICIES[country.policy].loyalty + INFRA.LOYALTY * (region.development.infra || 0) + Grand.sum(this, region.owner, 'loyalty')
                 - GameData.taxPenalty(country.taxRate) - Economy.loyaltyPenalty(country)));
             if (region.loyalty < target) region.loyalty = Math.min(target, region.loyalty + 0.05);
             else if (region.loyalty > target) region.loyalty = Math.max(target, region.loyalty - 0.03);
-            const change = Economy.populationChange(country);
+            let change = Economy.populationChange(country);
+            if (change > 0) change *= Grand.factor(this, region.owner, 'growth');
             if (change && region.population > 0) region.population = Math.max(1000, Math.round(region.population * (1 + change)));
         }
 
@@ -2013,6 +2023,7 @@ class GameData {
             traits: { ...(this.traits || {}) },
             nuclear: Nuclear.serialize(this),
             credit: Credit.serialize(this),
+            grand: Grand.serialize(this),
             shipping: Shipping.serialize(this),
             navy: Navy.serialize(this),
             chronicle: this.chronicle ? structuredClone(this.chronicle) : undefined,
@@ -2023,6 +2034,7 @@ class GameData {
             humans: [this.playerCountry, ...this.humans.filter(cc => cc !== this.playerCountry)],
             seats: structuredClone(this.seats),
             winner: this.winner || null,
+            wonBy: this.wonBy || undefined,
             goal: this.goal,
             hotseat: this.hotseat ? { done: [...this.hotseat.done] } : undefined,
             scoreStart: { ...(this.scoreStart || {}) },
@@ -2096,6 +2108,7 @@ class GameData {
         if (save.council !== undefined && !Council.valid(save.council)) fail('совет');
         if (save.nuclear !== undefined && !Nuclear.valid(save.nuclear)) fail('ядерное оружие');
         if (save.credit !== undefined && !Credit.valid(save.credit)) fail('займы');
+        if (save.grand !== undefined && !Grand.valid(save.grand)) fail('национальные проекты');
         if (save.shipping !== undefined && !Shipping.valid(save.shipping)) fail('проливы');
         if (save.navy !== undefined && !Navy.valid(save.navy)) fail('флот');
         if (save.traits !== undefined && !World.valid(save.traits)) fail('характеры стран');
@@ -2236,6 +2249,7 @@ class GameData {
         // партии до ядерного оружия: стартовые арсеналы, как в новой игре
         if (save.nuclear) Nuclear.restore(data, save.nuclear); else Nuclear.init(data);
         if (save.credit) Credit.restore(data, save.credit); else Credit.init(data);
+        if (save.grand) Grand.restore(data, save.grand); else Grand.init(data);
         if (save.shipping) Shipping.restore(data, save.shipping); else Shipping.init(data);
         if (save.navy) Navy.restore(data, save.navy); else Navy.init(data);
         // хроника: у старых партий графики начинаются с момента загрузки
@@ -2246,6 +2260,7 @@ class GameData {
         else Missions.refill(data);
         if (save.seats) data.seats = structuredClone(save.seats);
         data.winner = save.winner || null;
+        data.wonBy = ['home', 'world', 'space'].includes(save.wonBy) ? save.wonBy : undefined;
         // партии до появления счёта: рост считаем с момента загрузки
         if (save.scoreStart) data.scoreStart = { ...save.scoreStart };
         else Score.init(data);
@@ -2486,5 +2501,5 @@ GameData.COMMANDS = {
     setTrade: 0, research: 0, startResearch: 0, cancelResearch: 0, setPolicy: 0, setTaxRate: 0,
     declareWar: 0, proposePeace: -1, diplomacyAction: -1, answerDecision: -1,
     nuclearBuild: 1, nuclearCancel: 0, nuclearStrike: 2,
-    claimMission: -1, skipMission: -1, transfer: -1, cedeRegion: -1, borrow: 1, repay: 1, issueBonds: 1, takeImf: 0, setStraitPolicy: 3, setStraitHostile: 2, setStraitRule: 3, buildShips: 4, cancelShips: 1, moveFleet: 3, cancelFleetMove: 2, seaRecon: 1, cancelSeaRecon: 1, suppressRevolt: -1, appeaseRevolt: -1, proposeTrade: -1, giveTroops: 3, planOperation: -1,
+    claimMission: -1, skipMission: -1, transfer: -1, cedeRegion: -1, borrow: 1, repay: 1, issueBonds: 1, takeImf: 0, setStraitPolicy: 3, setStraitHostile: 2, setStraitRule: 3, buildShips: 4, cancelShips: 1, moveFleet: 3, cancelFleetMove: 2, seaRecon: 1, cancelSeaRecon: 1, startGrand: 1, stopGrand: 1, suppressRevolt: -1, appeaseRevolt: -1, proposeTrade: -1, giveTroops: 3, planOperation: -1,
 };

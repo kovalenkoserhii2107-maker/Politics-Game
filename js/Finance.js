@@ -20,6 +20,7 @@ const FINANCE_LINES = [
     { key: 'navy', name: 'Содержание флота', sign: -1, optional: true },
     { key: 'social', name: 'Социальная программа', sign: -1 },
     { key: 'upkeep', name: 'Содержание армии', sign: -1 },
+    { key: 'grand', name: 'Национальные проекты', sign: -1, optional: true },
     { key: 'interest', name: 'Проценты банкам', sign: -1, optional: true },
     { key: 'bonds', name: 'Выплаты по облигациям', sign: -1, optional: true },
     { key: 'imf', name: 'Выплаты МВФ', sign: -1, optional: true },

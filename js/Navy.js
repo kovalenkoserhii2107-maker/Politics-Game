@@ -380,7 +380,7 @@ class Navy {
         // 4. разведка — уже после походов и боёв: данные о том, что там сейчас
         for (const o of d.navalRecon) {
             if (!d.countries[o.cc]?.alive) continue;
-            if (Math.random() * 100 > o.prob) {
+            if (Math.random() * 100 > o.prob && !Grand.has(d, o.cc, 'satellite')) {
                 if (d.isHuman(o.cc)) logs.push({ for: o.cc, success: false, message: `🔭 Разведка в ${zname(o.zone)} не удалась: разведчиков заметили и отогнали.` });
                 continue;
             }

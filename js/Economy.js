@@ -129,7 +129,7 @@ class Economy {
                 need: popM * ECONOMY.FOOD_NEED_PER_MPOP + armyFood,
             },
             energy: {
-                prod: (oil * ECONOMY.ENERGY_PER_OIL + industry * ECONOMY.ENERGY_PER_INDUSTRY) * Tech.factor(country, 'energy'),
+                prod: (oil * ECONOMY.ENERGY_PER_OIL + industry * ECONOMY.ENERGY_PER_INDUSTRY) * Tech.factor(country, 'energy') * Grand.factor(data, countryId, 'energy'),
                 need: industry * ECONOMY.ENERGY_NEED_PER_INDUSTRY + popM * ECONOMY.ENERGY_NEED_PER_MPOP + armyEnergy,
             },
             goods: {

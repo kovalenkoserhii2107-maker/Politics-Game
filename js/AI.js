@@ -63,6 +63,7 @@ class AI {
                 else this.arm(country);
                 // страны строят в разные ходы — иначе все разом переполняют рынок;
                 // богатые строят чаще и больше: деньгам должно быть куда идти
+                Grand.planAI(d, country);
                 const slot = (country.id.charCodeAt(0) * 31 + country.id.charCodeAt(1)) % 8;
                 const rich = this.richness(country);
                 const every = rich >= 4 ? 2 : rich >= 2 ? 4 : 8;
