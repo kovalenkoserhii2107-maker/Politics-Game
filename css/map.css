@@ -48,6 +48,10 @@
 
 /* --- значки войск: плашка с числом --- */
 .badge-inner { transform: scale(var(--k, 0.1)); }
+/* не поместилось рядом с более важным (MapEngine.declutter) */
+.country-label.crowded, .army-badge.crowded, .fleet-mark.crowded, .strait-mark.crowded,
+.port-mark.crowded, .sea-label.crowded, .city-group.dot-crowded { display: none; }
+#world-map.global-view .strait-mark .badge-inner { transform: scale(calc(var(--k, 0.1) * 0.68)); }
 .army-badge rect:first-child {
     fill: rgba(10, 11, 13, 0.88); stroke-width: 1;
 }

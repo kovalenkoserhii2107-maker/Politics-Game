@@ -1207,6 +1207,36 @@ class GameData {
     }
 
     // --- разрешение хода ------------------------------------------------------------
+    // Что случилось за ход — для показа на карте (Replay.js). Живёт только до
+    // отчёта, в сохранение не попадает. Повтор пути сливается в одну запись.
+    film(scene) {
+        if (!this.scenes) this.scenes = [];
+        if (scene.t === 'march' || scene.t === 'sail') {
+            if (this.scenes.some(s => s.t === scene.t && s.cc === scene.cc && s.from === scene.from && s.to === scene.to)) return;
+        }
+        this.scenes.push(scene);
+    }
+
+    // Сцены глазами страны: свои марши и бои, бои союзников, флоты — где их
+    // видно, ядерные удары — все. before — хозяева областей до хода: чужие
+    // захваты показываем только сменой цвета.
+    scenesFor(cc, before) {
+        const all = this.scenes || [];
+        const friend = x => x === cc || Diplomacy.isAllied(this, x, cc);
+        const sight = Navy.sight(this, cc);
+        const out = all.filter(s => s.t === 'march' ? s.cc === cc
+            : s.t === 'sail' ? friend(s.cc) || sight.has(s.from) || sight.has(s.to)
+            : s.t === 'sea' ? friend(s.a) || friend(s.b) || sight.has(s.zone)
+            : s.t === 'battle' ? [...s.coalition, s.was, ...s.helpers].some(friend)
+            // свой удар игрок уже видел, когда нажал кнопку; ответный — нет
+            : s.by !== cc || s.retaliation);
+        const shown = new Set(out.filter(s => s.t === 'battle' && s.won).map(s => s.to));
+        for (const r of Object.values(this.regions)) {
+            if (before[r.id] !== r.owner && !shown.has(r.id)) out.push({ t: 'flip', to: r.id, was: before[r.id], by: r.owner });
+        }
+        return out;
+    }
+
     processOrders() {
         // Отчёты адресованы людям: у каждого записи с for === его страна.
         // Сначала море: верфи, походы, морские бои — флот у берега уже на
@@ -1250,7 +1280,10 @@ class GameData {
                 from.army[unitId] -= moved;
                 to.army[unitId] += moved;
             }
-            if (mine(order)) logs.push({ for: order.country, success: true, message: order.text + ' — выполнено.' });
+            if (mine(order)) {
+                logs.push({ for: order.country, success: true, message: order.text + ' — выполнено.' });
+                this.film({ t: 'march', cc: order.country, from: order.from, to: order.to });
+            }
         }
 
         // 4. Сражения: все атаки одной страны и её союзников на одну область
@@ -1272,8 +1305,11 @@ class GameData {
         }
         const worldEvents = [];
         for (const orders of battles) {
+            const to = orders[0].to;
             const result = this.resolveBattle(orders);
             if (!result) continue;
+            this.film({ t: 'battle', to, from: [...new Set(orders.filter(o => result.coalition.includes(o.country)).map(o => o.from))],
+                by: result.attacker, was: result.defender, coalition: result.coalition, helpers: result.helpers, won: result.won });
             const viewers = [...result.coalition, result.defender, ...(result.helpers || [])].filter((cc, i, all) => this.isHuman(cc) && all.indexOf(cc) === i);
             // каждому участнику — своя запись: победа с его стороны
             for (const cc of viewers) {

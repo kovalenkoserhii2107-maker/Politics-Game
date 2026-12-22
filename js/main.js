@@ -115,6 +115,7 @@ class GameCore {
         document.body.classList.remove('hotseat-handoff');
         d.becomePlayer(cc);
         this.loop.lastChanges = null;
+        this.loop.stopReplay();
         this.map.refreshColors();
         this.map.createCountryLabels();
         this.map.drawArmyMarkers();
@@ -338,10 +339,15 @@ class GameCore {
                     const result = d.act('nuclearStrike', id, kind);
                     if (!result.ok) { this.ui.toast(result.reason); return; }
                     this.ui.haptic(80);
-                    this.ui.toast(`${k.icon} Удар нанесён: ${region.name}. Погибло около ${Nuclear.people(result.dead)} человек.`);
-                    this.map.refreshColors();
-                    this.showRegion(id);
+                    const after = () => {
+                        this.ui.toast(`${k.icon} Удар нанесён: ${region.name}. Погибло около ${Nuclear.people(result.dead)} человек.`);
+                        this.map.refreshColors();
+                        this.showRegion(id);
+                    };
                     this.afterStateChange();
+                    if (!Replay.enabled()) { after(); return; }
+                    this.ui.closePanel();
+                    new Replay(this.map, d).play([{ t: 'nuke', to: id, by: player, kind }]).then(after, after);
                 },
                 onDecline: () => {},
             });
@@ -810,6 +816,7 @@ class GameCore {
         for (const id of ['diplo-modal', 'campaign-modal', 'gov-modal', 'finance-modal', 'straits-modal', 'fleet-modal', 'science-modal', 'decision-modal', 'trade-modal', 'regions-modal']) this.ui.hideModal(id);
         this.loop.failed = false;
         this.loop.awaitingSummary = false;
+        this.loop.stopReplay();
         if (report) this.loop.showReport(report);
         else {
             this.map.refreshColors();
@@ -1225,6 +1232,10 @@ class GameCore {
             this.loop.updateTopBarUI();
             SaveGame.save(this.data);
         });
+        const replayBtn = document.getElementById('replay-btn');
+        const replayLabel = () => { replayBtn.textContent = `🎬 Показ хода на карте: ${Replay.wanted() ? 'включён' : 'выключен'}`; };
+        replayBtn.addEventListener('click', () => { Replay.toggle(); replayLabel(); });
+        replayLabel();
         document.getElementById('save-game-btn').addEventListener('click', () => {
             this.ui.toast(SaveGame.save(this.data) ? 'Игра сохранена' : 'Не удалось сохранить: хранилище недоступно');
         });

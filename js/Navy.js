@@ -359,6 +359,7 @@ class Navy {
             for (const [k, n] of Object.entries(o.ships)) moved[k] = Math.min(n, fleet[k] || 0);
             Navy.take(d, o.from, o.cc, moved);
             Navy.add(d, o.to, o.cc, moved);
+            d.film({ t: 'sail', cc: o.cc, from: o.from, to: o.to });
         }
         d.navalOrders = [];
 
@@ -428,6 +429,7 @@ class Navy {
             return lost;
         };
         const lostA = sink(A, lossA), lostB = sink(B, lossB);
+        d.film({ t: 'sea', zone, a, b });
         const zname = Navy.zones()[zone]?.name || zone;
         const list = lost => Object.entries(lost).map(([k, n]) => `${n} ${SHIPS[k].icon}`).join(' ') || 'нет';
         Navy.tidy(d, zone, a); Navy.tidy(d, zone, b);
