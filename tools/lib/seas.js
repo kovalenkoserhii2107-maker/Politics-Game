@@ -381,7 +381,10 @@ function traceBorders(zoneOf, seaWater, W, H, RES) {
         for (const dir of [1, 0]) {
             for (;;) {
                 const end = dir ? pts[pts.length - 1] : pts[0];
-                const cand = (byPoint.get(k(end[0], end[1])) || []).find(m => !used[m]);
+                // на стыке трёх зон ломаная кончается: его точку сглаживание не сдвинет
+                const near = byPoint.get(k(end[0], end[1])) || [];
+                if (near.length !== 2) break;
+                const cand = near.find(m => !used[m]);
                 if (cand === undefined) break;
                 used[cand] = 1;
                 const s = segs[cand];
@@ -389,7 +392,7 @@ function traceBorders(zoneOf, seaWater, W, H, RES) {
                 if (dir) pts.push(other); else pts.unshift(other);
             }
         }
-        pts = simplify(pts.map(([x, y]) => [x * RES, y * RES]), 0.5 * RES);
+        pts = simplify(pts.map(([x, y]) => [x * RES, y * RES]), SIMPLIFY * RES);
         lines.push('M' + pts.map(p => `${+p[0].toFixed(1)},${+p[1].toFixed(1)}`).join('L'));
     }
     return lines.join('');
