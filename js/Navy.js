@@ -21,6 +21,12 @@
 // морская торговля страны падает по доле блокированного берега. Флот у
 // берега поддерживает наступление на прибрежную область (обстрел).
 //
+// Десант — наступление войск из своей прибрежной области на вражеский берег
+// через LANDING_RANGE морей. Нужны десантные корабли в море у своего берега
+// (каждый везёт carry подразделений) и чтобы в море высадки наш флот был не
+// слабее вражеского — считая эскадру, что идёт с десантом. Корабли за ход
+// возвращаются; при неудаче возвращаются и уцелевшие войска.
+//
 // Туман на море: чужие флоты видны у своих берегов, в море со своей эскадрой
 // и по соседству с ней, там, где стоит союзный флот, и по данным разведки
 // (за деньги, с шансом успеха — как шпионы на суше). Эскадра видит и берег
@@ -32,6 +38,11 @@ const SHIPS = {
     frigate:   { name: 'Фрегат', icon: '🚢', attack: 7, defense: 9, asw: 7, shore: 2, cost: 600e3, upkeep: 100e3, turns: 3, port: 2, hull: 3 },
     sub:       { name: 'Подводная лодка', icon: '🦈', attack: 11, defense: 4, asw: 3, shore: 0, cost: 700e3, upkeep: 110e3, turns: 3, port: 2, hull: 3, tech: 'submarines', sub: true },
     destroyer: { name: 'Эсминец', icon: '🛳️', attack: 12, defense: 13, asw: 5, shore: 4, cost: 1.4e6, upkeep: 230e3, turns: 4, port: 3, hull: 5 },
+    landing:   { name: 'Десантный корабль', icon: '⛴️', attack: 1, defense: 4, asw: 0, shore: 1, cost: 500e3, upkeep: 80e3, turns: 2, port: 1, hull: 3, carry: 25 },
+    cruiser:   { name: 'Крейсер', icon: '🔱', attack: 22, defense: 22, asw: 4, shore: 9, cost: 3e6, upkeep: 450e3, turns: 5, port: 4, hull: 8, tech: 'cruisers' },
+    nsub:      { name: 'Атомная подлодка', icon: '🐋', attack: 24, defense: 9, asw: 8, shore: 3, cost: 3.2e6, upkeep: 480e3, turns: 5, port: 4, hull: 8, tech: 'nuclearsubs', sub: true, speed: 2 },
+    carrier:   { name: 'Авианосец', icon: '🛫', attack: 48, defense: 34, asw: 8, shore: 16, cost: 9e6, upkeep: 1.3e6, turns: 8, port: 5, hull: 20, tech: 'carriers', sight: 2 },
+    ssbn:      { name: 'Подводный ракетоносец', icon: '🐳', attack: 14, defense: 9, asw: 5, shore: 0, cost: 12e6, upkeep: 1.6e6, turns: 8, port: 5, hull: 20, tech: 'ssbn', sub: true, speed: 2, strike: 0.5 },
 };
 
 const NAVY = {
@@ -48,6 +59,8 @@ const NAVY = {
     AI_SHARE: 0.12,         // ИИ держит флот такой доли силы армии (× характер; на войне — вдвое)
     RECON_COST: 50e3,       // морская разведка
     RECON_TURNS: 4,         // сколько ходов держатся её данные
+    LANDING_RANGE: 3,       // десант: через сколько морей от своего берега можно высадиться
+    LANDING_PENALTY: 0.2,   // высадка с воды слабее удара по суше
 };
 
 class Navy {
@@ -59,12 +72,18 @@ class Navy {
     static zones() { return (typeof SeasDB !== 'undefined' && SeasDB.zones) || {}; }
     static seasOf(regionId) { return (typeof SeasDB !== 'undefined' && SeasDB.coast[regionId]?.seas) || []; }
 
-    // Куда эскадра дойдёт за ход: до SPEED морей, через открытые проливы.
-    static reachable(d, cc, from) {
+    // Сколько морей за ход проходят корабли: по самому медленному из них.
+    static speed(ships) {
+        const kinds = Object.keys(ships || {}).filter(k => ships[k] > 0 && SHIPS[k]);
+        return kinds.length ? Math.min(...kinds.map(k => SHIPS[k].speed || NAVY.SPEED)) : NAVY.SPEED;
+    }
+
+    // Куда эскадра дойдёт за ход через открытые проливы.
+    static reachable(d, cc, from, steps = NAVY.SPEED) {
         const out = new Set();
         let frontier = [from];
         const seen = new Set([from]);
-        for (let step = 0; step < NAVY.SPEED; step++) {
+        for (let step = 0; step < steps; step++) {
             const next = [];
             for (const z of frontier) for (const n of Navy.zones()[z]?.adj || []) {
                 if (seen.has(n) || !Navy.canPass(d, cc, z, n)) continue;
@@ -156,7 +175,13 @@ class Navy {
         const out = new Set();
         for (const r of d.getCountryRegions(cc)) for (const z of Navy.seasOf(r.id)) out.add(z);
         for (const [zone, byCc] of Object.entries(d.navy)) {
-            if (byCc[cc]) { out.add(zone); for (const n of Navy.zones()[zone]?.adj || []) out.add(n); }
+            if (byCc[cc]) {
+                // авианосец поднимает разведчиков: видно на море дальше
+                let ring = [zone];
+                const far = Math.max(1, ...Object.keys(byCc[cc]).filter(k => byCc[cc][k] > 0).map(k => SHIPS[k].sight || 1));
+                out.add(zone);
+                for (let i = 0; i < far; i++) { ring = ring.flatMap(z => Navy.zones()[z]?.adj || []); for (const n of ring) out.add(n); }
+            }
             else if (Object.keys(byCc).some(x => Diplomacy.isAllied(d, x, cc))) out.add(zone);
         }
         for (const [zone, until] of Object.entries(d.seaIntel?.[cc] || {})) if (until >= d.turn) out.add(zone);
@@ -237,6 +262,89 @@ class Navy {
         return Math.min(NAVY.SHORE_MAX, fire * NAVY.SHORE_PER);
     }
 
+    // --- десант ----------------------------------------------------------------
+    // Моря у берега области, где стоят наши десантные корабли.
+    static landingBase(d, cc, regionId) {
+        return Navy.seasOf(regionId).filter(z => (Navy.fleet(d, z, cc)?.landing || 0) > 0);
+    }
+
+    // Сколько подразделений ещё поместится: корабли в море минус уже
+    // назначенные на этот ход высадки и корабли, уходящие в поход.
+    static landingRoom(d, cc, zone) {
+        const ships = (Navy.fleet(d, zone, cc)?.landing || 0) - (Navy.ordered(d, cc, zone).landing || 0);
+        const used = d.orders.attacks.filter(o => o.country === cc && o.landing === zone).reduce((s, o) => s + Object.values(o.forces).reduce((a, n) => a + n, 0), 0);
+        return Math.max(0, ships * SHIPS.landing.carry - used);
+    }
+
+    // Наш флот у берега высадки не слабее вражеского (эскадра десанта — с ним).
+    static covered(d, cc, base, sea) {
+        const own = Navy.sidePower(d, sea, cc) + (base === sea ? 0 : Navy.power(Navy.fleet(d, base, cc)));
+        return own >= Navy.enemyPower(d, sea, cc);
+    }
+
+    // Куда можно высадиться из области: { область: море погрузки }.
+    static landingTargets(d, regionId) {
+        const region = d.regions[regionId], cc = region && region.owner;
+        const out = {};
+        if (!region || !d.enemiesOf(cc).length) return out;
+        const near = new Set(d.getNeighbors(regionId));
+        for (const base of Navy.landingBase(d, cc, regionId)) {
+            if (Navy.landingRoom(d, cc, base) <= 0) continue;
+            for (const sea of [base, ...Navy.reachable(d, cc, base, NAVY.LANDING_RANGE)]) {
+                for (const id of Navy.shore(sea)) {
+                    const other = d.regions[id];
+                    if (id in out || near.has(id) || !other || !d.isAtWar(cc, other.owner) || !Navy.covered(d, cc, base, sea)) continue;
+                    out[id] = base;
+                }
+            }
+        }
+        return out;
+    }
+
+    static queueLanding(d, cc, fromId, toId, forces) {
+        if (d.gameOver || !d.validateForces(fromId, forces, cc)) return { ok: false, reason: 'Недоступный состав войск' };
+        const base = Navy.landingTargets(d, fromId)[toId];
+        if (!base) return { ok: false, reason: 'Туда не высадиться: нужны десантные корабли у своего берега и господство в море' };
+        if (d.cheatMode && d.regions[toId].owner === d.playerCountry && cc !== d.playerCountry) return { ok: false, reason: 'Режим бога защищает территории игрока' };
+        const n = Object.values(forces).reduce((s, x) => s + x, 0), room = Navy.landingRoom(d, cc, base);
+        if (n > room) return { ok: false, reason: `На корабли поместится ${room} подразделений` };
+        d.orders.attacks.push({
+            transportCost: 0, transportInfluence: 0, landing: base,
+            country: cc, from: fromId, to: toId, forces: { ...forces },
+            text: `[Десант] ${d.regions[fromId].name} ➔ ${d.regions[toId].name} (${d.describeForces(forces)})`,
+        });
+        return { ok: true };
+    }
+
+    // Перед боями: морской бой уже прошёл. Нет кораблей, пути или прикрытия —
+    // десант не выходит, войска остаются дома.
+    static launchLandings(d, logs) {
+        d.orders.attacks = d.orders.attacks.filter(o => {
+            if (!o.landing) return true;
+            const n = Object.values(o.forces).reduce((s, x) => s + x, 0);
+            const ships = Navy.fleet(d, o.landing, o.country)?.landing || 0;
+            const seas = [o.landing, ...Navy.reachable(d, o.country, o.landing, NAVY.LANDING_RANGE)];
+            const ok = ships * SHIPS.landing.carry >= n
+                && seas.some(z => Navy.shore(z).includes(o.to) && Navy.covered(d, o.country, o.landing, z));
+            if (!ok && d.isHuman(o.country)) logs.push({ for: o.country, success: false, message: `⛴️ Десант в ${d.regions[o.to]?.name || 'область'} не вышел: ${ships * SHIPS.landing.carry < n ? 'не хватает десантных кораблей' : 'море держит враг или путь закрыт'}. Войска остались на месте.` });
+            return ok;
+        });
+    }
+
+    // Штраф высадки: по доле войск, идущих с воды.
+    static landingFactor(orders) {
+        const size = o => Object.values(o.forces || {}).reduce((s, n) => s + (n || 0), 0);
+        const all = orders.reduce((s, o) => s + size(o), 0);
+        const wet = orders.filter(o => o.landing).reduce((s, o) => s + size(o), 0);
+        return all ? 1 - NAVY.LANDING_PENALTY * wet / all : 1;
+    }
+
+    // Ракетоносец у берега области: во сколько обходится влияние удара.
+    static strikeFactor(d, cc, regionId) {
+        const near = new Set(Navy.seasOf(regionId).flatMap(z => [z, ...(Navy.zones()[z]?.adj || [])]));
+        return [...near].some(z => (Navy.fleet(d, z, cc)?.ssbn || 0) > 0) ? SHIPS.ssbn.strike : 1;
+    }
+
     // --- верфь -----------------------------------------------------------------
     static yardOf(d, regionId) { return d.shipyard.find(o => o.region === regionId) || null; }
 
@@ -280,8 +388,10 @@ class Navy {
     static move(d, cc, from, to, ships) {
         const fleet = Navy.fleet(d, from, cc);
         if (d.gameOver || !fleet) return { ok: false, reason: 'Здесь нет вашего флота' };
-        if (!Navy.reachable(d, cc, from).has(to)) return { ok: false, reason: 'Туда не дойти за ход: только в соседнее море, через открытые проливы' };
+        if (!Navy.reachable(d, cc, from, Navy.speed(ships)).has(to)) return { ok: false, reason: 'Туда не дойти за ход: только в соседнее море (атомным подлодкам — через одно), через открытые проливы' };
         const busy = Navy.ordered(d, cc, from);
+        // корабли, что везут десант в этот ход, в поход не уйдут
+        busy.landing = (fleet.landing || 0) - Math.floor(Navy.landingRoom(d, cc, from) / SHIPS.landing.carry);
         const sending = {};
         let total = 0;
         for (const [k, n] of Object.entries(ships || {})) {
@@ -349,7 +459,7 @@ class Navy {
 
         // 2. походы (пролив могли закрыть за ход — тогда стоим)
         for (const o of d.navalOrders) {
-            if (!Navy.reachable(d, o.cc, o.from).has(o.to)) {
+            if (!Navy.reachable(d, o.cc, o.from, Navy.speed(o.ships)).has(o.to)) {
                 if (d.isHuman(o.cc)) logs.push({ for: o.cc, success: false, message: `⚓ Поход в ${zname(o.to)} не состоялся: путь закрыт.` });
                 continue;
             }
@@ -488,13 +598,55 @@ class Navy {
             const home = new Set(d.getCountryRegions(c.id).flatMap(r => Navy.seasOf(r.id)));
             if (!home.size) continue;
             Navy.aiBuild(d, ai, c, enemies);
+            const enemySeas = new Set(enemies.flatMap(e => d.getCountryRegions(e).flatMap(r => Navy.seasOf(r.id))));
             for (const f of Navy.fleets(d, c.id)) {
+                // к тому своему берегу, откуда десант достанет до врага
+                if (f.ships.landing && enemySeas.size) {
+                    const pier = Navy.nearest(d, c.id, f.zone, z => home.has(z) && [z, ...Navy.reachable(d, c.id, z, NAVY.LANDING_RANGE)].some(s => enemySeas.has(s)));
+                    const way = pier && pier !== f.zone ? Navy.path(d, c.id, f.zone, pier) : null;
+                    if (way && way.length > 1) Navy.move(d, c.id, f.zone, way[1], { landing: f.ships.landing });
+                }
                 const target = Navy.aiTarget(d, c.id, f.zone, enemies, home);
                 if (!target || target === f.zone) continue;
                 const way = Navy.path(d, c.id, f.zone, target);
                 const step = way[Math.min(NAVY.SPEED, way.length - 1)];
-                if (step && step !== f.zone && zones[f.zone]) Navy.move(d, c.id, f.zone, step, { ...f.ships });
+                // десантные корабли держатся своего берега: грузиться им только там
+                const ships = { ...f.ships };
+                if (home.has(f.zone)) ships.landing = 0;
+                if (step && step !== f.zone && zones[f.zone]) Navy.move(d, c.id, f.zone, step, ships);
             }
+        }
+    }
+
+    // Где ИИ собирает десант: своя область у моря, где стоят его корабли и
+    // откуда видно берег врага; из нескольких — с самой большой армией.
+    static staging(d, cc) {
+        const own = d.getCountryRegions(cc).filter(r => Object.keys(Navy.landingTargets(d, r.id)).length);
+        return own.length ? own.reduce((a, b) => (d.armyPower(b.army, cc) > d.armyPower(a.army, cc) ? b : a)) : null;
+    }
+
+    // Десант ИИ: из области с кораблями — на самый слабый берег врага, если
+    // перевес не меньше обычного для наступления.
+    static aiLand(d, ai, country, enemySet) {
+        for (const region of d.getCountryRegions(country.id)) {
+            const targets = Navy.landingTargets(d, region.id);
+            const ids = Object.keys(targets).filter(id => enemySet.has(d.regions[id].owner) && !(d.cheatMode && d.regions[id].owner === d.playerCountry));
+            if (!ids.length) continue;
+            const have = d.getAvailableArmy(region.id);
+            let best = null;
+            for (const id of ids) {
+                let room = Navy.landingRoom(d, country.id, targets[id]);
+                const forces = d.emptyArmy();
+                // сначала — самые сильные в наступлении
+                for (const unitId of Object.keys(UnitsDB).sort((a, b) => UnitsDB[b].baseAttack - UnitsDB[a].baseAttack)) {
+                    const n = Math.min(room, Math.floor(Math.max(0, have[unitId] || 0) * (1 - AI_RULES.FRONT_GARRISON)));
+                    forces[unitId] = n; room -= n;
+                }
+                const power = d.sidePower(forces, country.id, 'baseAttack', d.regions[id].army) * (1 - NAVY.LANDING_PENALTY) * (1 + Navy.shoreBonus(d, d.regions[id], [country.id]));
+                const ratio = power / ai.estimateDefense(d.regions[id], forces);
+                if (!best || ratio > best.ratio) best = { id, forces, ratio };
+            }
+            if (best && best.ratio >= ai.rule('ATTACK_MARGIN')) Navy.queueLanding(d, country.id, region.id, best.id, best.forces);
         }
     }
 
@@ -507,7 +659,13 @@ class Navy {
         if (have >= want) return;
         const port = ports.reduce((a, b) => (b.development.port > a.development.port ? b : a));
         const budget = Math.min(c.money * 0.15, d.countryBalance(c.id).tax * 2);
-        const order = ['destroyer', 'sub', 'frigate', 'corvette', 'patrol'];
+        // воюем через море — нужны десантные корабли
+        const fleets = Navy.fleets(d, c.id);
+        const front = enemies.length && d.getCountryRegions(c.id).some(r => d.getNeighbors(r.id).some(id => d.regions[id] && enemies.includes(d.regions[id].owner)));
+        const landing = fleets.reduce((s, f) => s + (f.ships.landing || 0), 0);
+        const cover = fleets.some(f => Navy.power(f.ships) >= NAVY.BLOCKADE_MIN);
+        const order = [...(enemies.length && !front && cover && landing < 4 ? ['landing'] : []),
+            'carrier', 'cruiser', 'nsub', 'destroyer', 'sub', 'frigate', 'corvette', 'patrol'];
         for (const type of order) {
             const can = Navy.buildable(d, port.id, type);
             if (!can.ok) continue;
@@ -584,6 +742,8 @@ class Navy {
 
     // Номера морских зон, которых больше нет на карте (SeasDB.retired: старый
     // номер → зона на том же месте), — в сохранении заменяем на новые.
+    static zoneNow(z) { return (typeof SeasDB !== 'undefined' && SeasDB.retired && SeasDB.retired[z]) || z; }
+
     static remapZones(x) {
         const retired = (typeof SeasDB !== 'undefined' && SeasDB.retired) || {};
         const to = z => retired[z] || z;

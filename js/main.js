@@ -347,7 +347,7 @@ class GameCore {
             const lines = [
                 `Погибнет около ${Nuclear.people(p.people)} жителей, армия области потеряет ${Math.round(k.kill * 100)}% (мощь ${p.army}), постройки разрушены, заражение на ${Nuclear.turns(k.fallout)} — без налогов.`,
                 k.splash ? `Задеты соседние области (${p.neighbours}): −${Math.round(k.splash.kill * 100)}% войск, −${Math.round(k.splash.people * 100)}% жителей — и ваши, если граничат.` : '',
-                `Санкции на ${Nuclear.turns(NUCLEAR.SANCTION_TURNS)} без голосования, отношения со всеми −${-k.relation}, с пострадавшей страной (${owner}) и её союзниками — ещё хуже. Стоит ${k.influence} влияния.`,
+                `Санкции на ${Nuclear.turns(NUCLEAR.SANCTION_TURNS)} без голосования, отношения со всеми −${-k.relation}, с пострадавшей страной (${owner}) и её союзниками — ещё хуже. Стоит ${Nuclear.price(d, player, id, kind)} влияния${Navy.strikeFactor(d, player, id) < 1 ? ' — вдвое меньше: у берега наш ракетоносец' : ''}.`,
                 Nuclear.isPower(d, region.owner) ? `${owner}: у противника есть ядерное оружие.${d.isHuman(region.owner) ? ' Это живой игрок.' : ' Ответный удар почти неизбежен.'}` : '',
             ];
             this.ui.showDecision({
@@ -934,7 +934,7 @@ class GameCore {
         const hint = document.getElementById('action-hint');
         hint.textContent = '';
         if (!region || region.owner !== d.playerCountry) {
-            ['recruit-btn', 'init-move-btn', 'init-attack-btn', 'init-give-btn', 'init-disband-btn'].forEach(id => show(id, false));
+            ['recruit-btn', 'init-move-btn', 'init-attack-btn', 'init-land-btn', 'init-give-btn', 'init-disband-btn'].forEach(id => show(id, false));
             return;
         }
         const capacity = d.recruitCapacityLeft(regionId);
@@ -947,6 +947,7 @@ class GameCore {
         const attackTargets = d.getValidAttackTargets(regionId);
         show('init-move-btn', hasTroops && d.getValidMoveTargets(regionId).length > 0);
         show('init-attack-btn', hasTroops && attackTargets.length > 0);
+        show('init-land-btn', hasTroops && Object.keys(Navy.landingTargets(d, regionId)).length > 0);
         show('init-give-btn', hasTroops && d.allyTargets(regionId).length > 0);
         show('init-disband-btn', hasTroops);
 
@@ -957,6 +958,12 @@ class GameCore {
                     + 'Чтобы наступать, объявите войну в карточке их области.';
             }
         }
+    }
+
+    // Мест на десантных кораблях у берега области.
+    landingRoom(regionId) {
+        const d = this.data;
+        return Math.max(0, ...Navy.landingBase(d, d.playerCountry, regionId).map(z => Navy.landingRoom(d, d.playerCountry, z)));
     }
 
     // --- выбор войск для марша и атаки ------------------------------------------
@@ -985,11 +992,21 @@ class GameCore {
             panel.style.display = 'block';
             this.renderForceInputs(this.panelRegion);
             this.armyAction.type = type;
-            const titles = { attack: 'Силы для наступления', move: 'Силы для марша', disband: 'Какие войска распустить', give: 'Какие войска передать союзнику' };
-            const buttons = { attack: 'Выбрать цель атаки', move: 'Выбрать область для марша', disband: 'Распустить', give: 'Выбрать область союзника' };
+            const titles = { attack: 'Силы для наступления', move: 'Силы для марша', disband: 'Какие войска распустить', give: 'Какие войска передать союзнику', landing: `Войска на корабли · мест: ${this.landingRoom(this.panelRegion)}` };
+            const buttons = { attack: 'Выбрать цель атаки', move: 'Выбрать область для марша', disband: 'Распустить', give: 'Выбрать область союзника', landing: 'Выбрать берег высадки' };
             document.getElementById('action-panel-title').textContent = titles[type];
             confirmBtn.textContent = buttons[type];
-            confirmBtn.classList.toggle('danger', type === 'attack' || type === 'disband');
+            confirmBtn.classList.toggle('danger', type === 'attack' || type === 'disband' || type === 'landing');
+            // на корабли — не больше, чем мест; сначала самые сильные
+            if (type === 'landing') {
+                let room = this.landingRoom(this.panelRegion);
+                const strong = row => -UnitsDB[row.dataset.key].baseAttack;
+                for (const row of [...document.querySelectorAll('#action-army-inputs .stepper-row')].sort((a, b) => strong(a) - strong(b))) {
+                    const n = Math.min(room, Number(row.dataset.max));
+                    this.ui.setStepper(row, n);
+                    room -= n;
+                }
+            }
             // для роспуска по умолчанию ничего не выбрано — чтобы не распустить всё случайно
             if (type === 'disband') {
                 for (const row of document.querySelectorAll('#action-army-inputs .stepper-row')) this.ui.setStepper(row, 0);
@@ -1000,6 +1017,7 @@ class GameCore {
         document.getElementById('init-attack-btn').addEventListener('click', () => openPanel('attack'));
         document.getElementById('init-disband-btn').addEventListener('click', () => openPanel('disband'));
         document.getElementById('init-give-btn').addEventListener('click', () => openPanel('give'));
+        document.getElementById('init-land-btn').addEventListener('click', () => openPanel('landing'));
 
         document.getElementById('cancel-action-btn').addEventListener('click', () => {
             panel.style.display = 'none';
@@ -1025,13 +1043,15 @@ class GameCore {
                 return;
             }
             const type = this.armyAction.type;
+            const load = Object.values(forces).reduce((s, n) => s + n, 0);
+            if (type === 'landing' && load > this.landingRoom(regionId)) { this.ui.toast(`Не поместятся: мест на кораблях ${this.landingRoom(regionId)}, выбрано ${load}`); return; }
             const targets = this.actionTargets(type, regionId);
             if (!targets.length) { this.ui.toast('Нет доступных целей'); return; }
 
             this.armyAction = { active: true, type, fromId: regionId, forces };
-            this.map.enableTargetSelection(targets, type === 'attack' ? 'attack-target' : 'move-target');
+            this.map.enableTargetSelection(targets, type === 'attack' || type === 'landing' ? 'attack-target' : 'move-target');
             this.ui.closePanelKeepTargeting();
-            this.ui.showTargetBanner(type === 'move' ? 'Коснитесь области для марша' : type === 'give' ? 'Коснитесь области союзника' : 'Коснитесь цели атаки');
+            this.ui.showTargetBanner(type === 'move' ? 'Коснитесь области для марша' : type === 'give' ? 'Коснитесь области союзника' : type === 'landing' ? 'Коснитесь берега для высадки' : 'Коснитесь цели атаки');
         });
 
         document.getElementById('target-cancel').addEventListener('click', () => this.cancelTargeting());
@@ -1050,6 +1070,7 @@ class GameCore {
     actionTargets(type, fromId) {
         const d = this.data;
         if (type === 'give') return d.allyTargets(fromId);
+        if (type === 'landing') return Object.keys(Navy.landingTargets(d, fromId));
         return type === 'move' ? d.getValidMoveTargets(fromId) : d.getValidAttackTargets(fromId);
     }
 
@@ -1060,21 +1081,21 @@ class GameCore {
         const state = this.armyAction;
         if (!state.active) return;
         const d = this.data;
-        const isMove = state.type !== 'attack';
+        const isMove = state.type !== 'attack' && state.type !== 'landing';
         const give = state.type === 'give';
         const ids = this.actionTargets(state.type, state.fromId);
         const LIMIT = 60;
         const rows = ids.map(id => {
             const region = d.getRegion(id);
-            const transport = give ? { cost: 0 } : d.expeditionQuote(isMove ? 'movements' : 'attacks', state.fromId, id, state.forces);
-            const odds = isMove ? null : this.attackOdds(id, state.forces, state.fromId);
+            const transport = give || state.type === 'landing' ? { cost: 0 } : d.expeditionQuote(isMove ? 'movements' : 'attacks', state.fromId, id, state.forces);
+            const odds = isMove ? null : this.attackOdds(id, state.forces, state.fromId, state.type === 'landing');
             return { id, region, transport, odds };
         }).sort((a, b) => (a.transport.cost ? 1 : 0) - (b.transport.cost ? 1 : 0)
             || (b.odds ? b.odds.ratio : 0) - (a.odds ? a.odds.ratio : 0)
             || a.region.name.localeCompare(b.region.name, 'ru'));
 
         const from = d.getRegion(state.fromId);
-        document.getElementById('target-title').textContent = give ? 'Куда отправить войска в помощь' : isMove ? 'Куда перебросить войска' : 'Кого атаковать';
+        document.getElementById('target-title').textContent = give ? 'Куда отправить войска в помощь' : isMove ? 'Куда перебросить войска' : state.type === 'landing' ? 'Куда высадиться' : 'Кого атаковать';
         document.getElementById('target-hint').textContent = `Из области ${from.name}. `
             + (give ? 'Войска останутся вашими и будут оборонять область союзника; вернуть — в её карточке.' : isMove ? 'Выберите свою область.' : 'Шансы — вместе с уже назначенными ударами по этой цели.');
         document.getElementById('target-list').innerHTML = rows.slice(0, LIMIT).map(({ id, region, transport, odds }) => {
@@ -1094,7 +1115,7 @@ class GameCore {
     // Поход эскадры по карте: подсветить соседние моря, куда можно пройти, ждать касания.
     pickFleetTarget(from, ships) {
         this.cancelTargeting();
-        const targets = Navy.reachable(this.data, this.data.playerCountry, from);
+        const targets = Navy.reachable(this.data, this.data.playerCountry, from, Navy.speed(ships));
         if (!targets.size) { this.ui.toast('Отсюда никуда не пройти: проливы закрыты'); return; }
         this.fleetPick = { from, ships };
         this.ui.hideModal('fleet-modal');
@@ -1108,9 +1129,9 @@ class GameCore {
     showFleetTargetList() {
         const d = this.data, from = this.fleetPick.from, zones = SeasDB.zones;
         const sight = Navy.sight(d, d.playerCountry);
-        const ids = [...Navy.reachable(d, d.playerCountry, from)].sort((a, b) => zones[a].name.localeCompare(zones[b].name, 'ru'));
+        const ids = [...Navy.reachable(d, d.playerCountry, from, Navy.speed(this.fleetPick.ships))].sort((a, b) => zones[a].name.localeCompare(zones[b].name, 'ru'));
         document.getElementById('target-title').textContent = 'Куда идти эскадре';
-        document.getElementById('target-hint').textContent = `Из моря «${zones[from].name}» — в соседнее.`;
+        document.getElementById('target-hint').textContent = Navy.speed(this.fleetPick.ships) > 1 ? `Из моря «${zones[from].name}» — до двух морей за ход.` : `Из моря «${zones[from].name}» — в соседнее.`;
         document.getElementById('target-list').innerHTML = ids.map(id => {
             const strait = Navy.strait(from, id);
             const foe = sight.has(id) ? Navy.enemyPower(d, id, d.playerCountry) : 0;
@@ -1327,8 +1348,8 @@ class GameCore {
     // Оценка без тумана войны о составе: сила обороны игроку и так видна
     // на карточке области, когда идёт война.
     // Вместе с уже назначенными ударами по этой цели из других областей.
-    attackOdds(targetId, forces, fromId = this.armyAction && this.armyAction.fromId) {
-        const est = this.data.strikeEstimate(targetId, forces, fromId);
+    attackOdds(targetId, forces, fromId = this.armyAction && this.armyAction.fromId, landing = false) {
+        const est = this.data.strikeEstimate(targetId, forces, fromId, landing);
         if (this.data.cheatMode) {
             return { ratio: Infinity, label: '100% победа', attack: Math.round(est.attack), needed: Math.round(est.needed), directions: est.directions, flank: est.flank };
         }
@@ -1357,7 +1378,8 @@ class GameCore {
                 this.showRegion(state.fromId);
                 return;
             }
-            const transport = this.data.expeditionQuote(isMove ? 'movements' : 'attacks', state.fromId, regionId, state.forces);
+            const landing = state.type === 'landing';
+            const transport = landing ? { cost: 0 } : this.data.expeditionQuote(isMove ? 'movements' : 'attacks', state.fromId, regionId, state.forces);
             if (transport.cost) {
                 const odds = isMove ? null : this.attackOdds(regionId, state.forces, state.fromId);
                 this.ui.showDecision({
@@ -1381,11 +1403,11 @@ class GameCore {
             }
             // Перед атакой оцениваем шансы по той же формуле, что и бой:
             // заведомо проигрышную атаку лучше переспросить, чем молча отправить.
-            const odds = this.attackOdds(regionId, state.forces, state.fromId);
+            const odds = this.attackOdds(regionId, state.forces, state.fromId, landing);
             const queue = () => {
-                const result = this.data.act('queueAttack', state.fromId, regionId, state.forces);
+                const result = this.data.act(landing ? 'queueLanding' : 'queueAttack', state.fromId, regionId, state.forces);
                 if (!result.ok) { this.ui.toast(result.reason); return; }
-                this.afterOrder(`Наступление запланировано · шансы ${odds.label}${odds.flank ? ` · удар с ${odds.directions} направлений +${Math.round(odds.flank * 100)}%` : ''}`);
+                this.afterOrder(`${landing ? 'Десант запланирован' : 'Наступление запланировано'} · шансы ${odds.label}${odds.flank ? ` · удар с ${odds.directions} направлений +${Math.round(odds.flank * 100)}%` : ''}`);
             };
             if (odds.ratio >= 0.9) { queue(); return; }
             const target = this.data.getRegion(regionId);

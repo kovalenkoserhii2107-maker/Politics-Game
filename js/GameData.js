@@ -1151,6 +1151,8 @@ class GameData {
         return this.queueMilitaryOrder('attacks', fromId, toId, forces, countryId);
     }
 
+    queueLanding(fromId, toId, forces, countryId = this.playerCountry) { return Navy.queueLanding(this, countryId, fromId, toId, forces); }
+
     queueMilitaryOrder(type, fromId, toId, forces, countryId) {
         if (this.gameOver || !this.validateForces(fromId, forces, countryId)) return { ok: false, reason: 'Недоступный состав войск' };
         const targets = type === 'attacks' ? this.getValidAttackTargets(fromId) : this.getValidMoveTargets(fromId);
@@ -1290,6 +1292,9 @@ class GameData {
             }
         }
 
+        // Десанты выходят, только если море за нами
+        Navy.launchLandings(this, logs);
+
         // 4. Сражения: все атаки одной страны и её союзников на одну область
         //    в этот ход — одна битва (совместное наступление)
         const byTarget = new Map();
@@ -1353,7 +1358,7 @@ class GameData {
 
     // Оценка удара по области: уже назначенные атаки страны cc на эту цель
     // плюс новая (extra из области fromId) — так, как посчитает бой.
-    strikeEstimate(targetId, extra, fromId, cc = this.playerCountry) {
+    strikeEstimate(targetId, extra, fromId, landing = null, cc = this.playerCountry) {
         const target = this.getRegion(targetId);
         const forces = this.emptyArmy();
         const directions = new Set();
@@ -1363,10 +1368,11 @@ class GameData {
             if (any) directions.add(from);
         };
         for (const o of this.orders.attacks) if (o.country === cc && o.to === targetId) add(o.from, o.forces);
-        if (extra) add(fromId, extra);
+        const orders = this.orders.attacks.filter(o => o.country === cc && o.to === targetId);
+        if (extra) { add(fromId, extra); orders.push({ forces: extra, landing }); }
         const flank = GameData.flankBonus(directions.size);
         const shore = Navy.shoreBonus(this, target, [cc]);
-        const attack = this.sidePower(forces, cc, 'baseAttack', target.army) * (1 + flank) * (1 + shore);
+        const attack = this.sidePower(forces, cc, 'baseAttack', target.army) * (1 + flank) * (1 + shore) * Navy.landingFactor(orders);
         const needed = this.defensePower(target, forces) * RULES.ATTACK_ADVANTAGE;
         return { attack, needed, ratio: attack / Math.max(1, needed), directions: directions.size, flank, shore };
     }
@@ -1420,6 +1426,8 @@ class GameData {
         if (operation) powerAtt *= 1 + RULES.OPERATION_BONUS;
         const shore = Navy.shoreBonus(this, target, coalition);
         powerAtt *= 1 + shore;
+        const landing = Navy.landingFactor(orders);
+        powerAtt *= landing;
         // область достаётся тому, кто вложил в удар больше сил
         let attacker = coalition.reduce((a, b) => (powerOf[b] > powerOf[a] ? b : a));
         const isCapital = this.countries[defender].capital === target.id;
@@ -1488,6 +1496,7 @@ class GameData {
         if (flank) extra.push(`Удар с ${directions} направлений: +${Math.round(flank * 100)}%.`);
         if (helpers.length) extra.push(`В обороне помогали войска: ${helpers.map(g => this.countries[g.cc].name).join(', ')}.`);
         if (operation) extra.push(`По плану операции: +${Math.round(RULES.OPERATION_BONUS * 100)}%.`);
+        if (landing < 1) extra.push(`Высадка с моря: −${Math.round((1 - landing) * 100)}% к удару.`);
         if (shore) extra.push(`Огонь флота с моря: +${Math.round(shore * 100)}%.`);
         if (isPlayerGodAttack) extra.push('Все войска противника в области уничтожены.');
         let message;
@@ -2056,6 +2065,7 @@ class GameData {
     static repairSave(save) {
         if (!save || typeof save !== 'object' || !save.countries || typeof save.countries !== 'object') return save;
         if (save.navy) Navy.remapZones(save.navy);
+        for (const o of save.orders?.attacks || []) if (o && o.landing) o.landing = Navy.zoneNow(o.landing);
         for (const c of Object.values(save.countries)) {
             if (!Array.isArray(c)) continue;
             if (c[0] === null) c[0] = 0;
@@ -2136,6 +2146,7 @@ class GameData {
                 if (!CountriesDB[o.country]) fail();
                 if (type === 'recruitment' && (!RegionsDB[o.regionId] || !UnitsDB[o.unitId] || !count(o.amount) || o.amount < 1 || o.cost !== o.amount * UnitsDB[o.unitId].buildCost)) fail();
                 if (type === 'recon' && (!RegionsDB[o.target] || o.cost !== RULES.SPY_COST || !finite(o.prob) || o.prob < 0 || o.prob > 100)) fail();
+                if (o.landing !== undefined && !Navy.zones()[o.landing]) fail('десант');
                 if (type === 'movements' || type === 'attacks') {
                     if (!count(o.transportCost || 0) || !count(o.transportInfluence || 0) || !RegionsDB[o.from] || !RegionsDB[o.to] || !o.forces || Object.entries(o.forces).some(([u, n]) => !UnitsDB[u] || !count(n))) fail();
                 }
@@ -2496,7 +2507,7 @@ GameData.DECISIONS = ['peace', 'deal', 'pact', 'alliance', 'event', 'rebels', 't
 GameData.SEAT_FIELDS = ['missions', 'stats', 'decisions', 'history', 'campaign'];
 // Команды игрока → номер аргумента со страной (−1 — страна не указывается).
 GameData.COMMANDS = {
-    queueRecruitment: 3, queueMovement: 3, queueAttack: 3, queueRecon: -1, cancelOwnOrder: -1,
+    queueRecruitment: 3, queueMovement: 3, queueAttack: 3, queueLanding: 3, queueRecon: -1, cancelOwnOrder: -1,
     disband: 2, invest: 2, cancelProject: 1, integrateTerritory: -1, sendGarrison: 3, recallGarrison: 1,
     setTrade: 0, research: 0, startResearch: 0, cancelResearch: 0, setPolicy: 0, setTaxRate: 0,
     declareWar: 0, proposePeace: -1, diplomacyAction: -1, answerDecision: -1,

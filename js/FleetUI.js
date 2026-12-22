@@ -44,16 +44,17 @@ class FleetUI {
                 } else {
                     const pick = seas.length > 1 ? `<label class="fl-sea">Спустить в <select data-fleet-zone="${r.id}">${seas.map(z => `<option value="${z}">${zname(z)}</option>`).join('')}</select></label>` : `<div class="hint">Корабли выйдут в ${zname(seas[0])}.</div>`;
                     // по строке на класс: что это, цена и срок, заказ «+1» и «+сколько влезет»
+                    const soon = [];
                     const rows = Object.entries(SHIPS).map(([type, s]) => {
                         const can = Navy.buildable(data, r.id, type);
-                        const label = `<span class="fl-type-name">${s.icon} ${s.name}<small>${can.ok ? `${money(s.cost)} · ${s.turns} ход. · удар ${s.attack}, защита ${s.defense}${s.asw >= 5 ? ', ПЛО' : ''}` : ui.escape(can.reason)}</small></span>`;
-                        if (!can.ok) return `<div class="fl-type off">${label}</div>`;
+                        const label = `<span class="fl-type-name">${s.icon} ${s.name}<small>${can.ok ? `${money(s.cost)} · ${s.turns} ход. · удар ${s.attack}, защита ${s.defense}${s.asw >= 5 ? ', ПЛО' : ''}${s.carry ? `, везёт ${s.carry} подразд.` : ''}${s.speed ? ', 2 моря за ход' : ''}${s.sight ? ', видит на 2 моря' : ''}` : ui.escape(can.reason)}</small></span>`;
+                        if (!can.ok) { soon.push(`<div class="fl-type off">${label}</div>`); return ''; }
                         const cash = data.countries[cc].money;
                         const n = Math.max(1, Math.min(can.max, Math.floor(cash / s.cost)));
                         const btn = k => `<button class="chip help-chip" type="button" data-action="fleet-build" data-region="${r.id}" data-type="${type}" data-n="${k}" ${cash < s.cost * k ? 'disabled' : ''} title="${money(s.cost * k)}">+${k}</button>`;
                         return `<div class="fl-type">${label}${btn(1)}${n > 1 ? btn(n) : ''}</div>`;
                     }).join('');
-                    body = `${pick}<div class="fl-types">${rows}</div>`;
+                    body = `${pick}<div class="fl-types">${rows}</div>${soon.length ? `<details class="fl-soon"><summary>Пока недоступны: ${soon.length}</summary>${soon.join('')}</details>` : ''}`;
                 }
                 return `<div class="fin-block loan" id="yard-${r.id}"><div class="loan-head"><b>⚓ ${ui.escape(r.name)}</b><small>порт ${r.development.port}/5 · ${seas.map(zname).join(', ')}</small></div>${body}</div>`;
             }).join('');
@@ -87,7 +88,7 @@ class FleetUI {
             <h3 class="section-title">Эскадры</h3>${squads}
             ${threats.length ? `<h3 class="section-title">Враг у наших берегов</h3><div class="fin-block"><p class="hint neg">${threats.join('<br>')}</p></div>` : ''}
             <h3 class="section-title">Верфи</h3>${yards}
-            <p class="hint">Бой — если в одном море встретились воюющие флоты. Подлодки бьют крупные корабли, корветы и фрегаты — подлодки. Флот сильнее вражеского у чужого берега блокирует его порты и поддерживает наступление с моря (до +${Math.round(NAVY.SHORE_MAX * 100)}% к удару).</p>
+            <p class="hint">Бой — если в одном море встретились воюющие флоты. Подлодки бьют крупные корабли, корветы и фрегаты — подлодки. Десантные корабли у своего берега открывают в карточке области «Морской десант»: до ${NAVY.LANDING_RANGE} морей, если море за нами. Флот сильнее вражеского у чужого берега блокирует его порты и поддерживает наступление с моря (до +${Math.round(NAVY.SHORE_MAX * 100)}% к удару).</p>
             <button class="mini-btn fin-gov" type="button" data-action="open-straits">⚓ Судоходство и проливы</button>`;
     }
 
@@ -137,7 +138,7 @@ class FleetUI {
                         <div id="sea-move-inputs">${steppers}</div>
                         <button class="action-btn sea-go-btn" type="button" data-action="sea-go" data-zone="${zone}">Выбрать море</button>
                         <button class="action-btn sea-cancel-btn" type="button" data-action="sea-move-cancel">Отмена</button>
-                        <p class="hint">За ход — в соседнее море; через пролив — если он для вас открыт.</p>
+                        <p class="hint">За ход — в соседнее море (одни атомные подлодки — на два); через пролив — если он для вас открыт.</p>${own.landing ? `<p class="hint">Десантные корабли: мест — ${Navy.landingRoom(data, cc, zone)}. Высадка — из карточки своей прибрежной области, кнопка «Морской десант».</p>` : ''}
                     </div>`;
             }
         }

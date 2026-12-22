@@ -258,7 +258,15 @@ class AI {
         const enemySet = new Set(enemies);
         const own = d.getCountryRegions(country.id);
         const front = own.filter(r => d.getNeighbors(r.id).some(id => d.regions[id] && enemySet.has(d.regions[id].owner)));
-        if (!front.length) return;
+        if (d.turn >= this.rule('FIRST_ATTACK_TURN')) Navy.aiLand(d, this, country, enemySet);
+        if (!front.length) {
+            // война через море: собираем войска там, где ждут десантные корабли
+            const pier = Navy.staging(d, country.id);
+            if (!pier) return;
+            this.recruit(country, [pier], enemySet, AI_RULES.SPEND_SHARE);
+            this.reinforce(country, own, [pier]);
+            return;
+        }
 
         this.recruit(country, front, enemySet, AI_RULES.SPEND_SHARE);
         this.reinforce(country, own, front);
@@ -716,6 +724,6 @@ class AI {
 
 // Порядок исследований ИИ: в мире сначала экономика, на войне — оружие.
 AI.PEACE_SCIENCE = ['agrotech', 'powergrid', 'medicine', 'logistics1', 'drones', 'motorized', 'automation', 'fortify',
-    'ewar', 'specops', 'submarines', 'digital', 'missiles', 'stealth', 'fusion', 'logistics2', 'nuclear', 'hydrogen'];
+    'ewar', 'specops', 'submarines', 'digital', 'missiles', 'cruisers', 'stealth', 'nuclearsubs', 'fusion', 'logistics2', 'carriers', 'nuclear', 'hydrogen', 'ssbn'];
 AI.WAR_SCIENCE = ['drones', 'medicine', 'motorized', 'fortify', 'ewar', 'specops', 'missiles', 'nuclear', 'stealth', 'hydrogen',
-    'agrotech', 'powergrid', 'logistics1', 'submarines', 'automation', 'digital', 'fusion', 'logistics2'];
+    'agrotech', 'powergrid', 'logistics1', 'submarines', 'cruisers', 'automation', 'nuclearsubs', 'digital', 'carriers', 'fusion', 'logistics2', 'ssbn'];
