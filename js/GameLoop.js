@@ -262,6 +262,7 @@ class GameLoop {
             plan[cc] = { money: d.countries[cc].money, forecast: Finance.lines(b) };
         }
 
+        // d.scenes уже может держать удары людей, нанесённые в этот ход
         this.ai.planTurn();
         const { logs, worldBattles } = d.processOrders();
         const { balances, events } = d.applyEndOfTurn();
@@ -299,27 +300,44 @@ class GameLoop {
                 worldBattles,
             };
             d.withPlayer(cc, () => d.saveTurnHistory(turnData));
-            reports[cc] = { turnData, gained, lost };
+            reports[cc] = { turnData, gained, lost, scenes: d.scenesFor(cc, before) };
         }
+        d.scenes = [];
         return reports;
     }
 
     showReport(report) {
         const d = this.data;
-        const { turnData, gained, lost } = report;
+        const { turnData, gained, lost, scenes } = report;
         this.lastChanges = { gained, lost };
-        this.map.refreshColors();
-        this.map.markChanges(gained, lost);
-        this.map.createCountryLabels();
-        this.map.drawArmyMarkers();
         this.updateTopBarUI();
         if (!SaveGame.save(d)) this.ui.toast(SaveGame.error);
         this.ui.updateOrdersPanel(d);
+        this.ui.closePanel();
         // окно решения от прежнего мира закрываем: после итогов решения
         // покажутся заново — уже из нового
         for (const id of ['decision-modal', 'trade-modal']) this.ui.hideModal(id);
         this.awaitingSummary = true;
-        this.ui.showTurnSummary(turnData, () => { this.awaitingSummary = false; this.afterSummary(); });
+        const finish = () => {
+            this.map.refreshColors();
+            this.map.markChanges(gained, lost);
+            this.map.createCountryLabels();
+            this.map.drawArmyMarkers();
+            this.ui.showTurnSummary(turnData, () => { this.awaitingSummary = false; this.afterSummary(); });
+        };
+        // сначала — что произошло на карте, потом отчёт; партия уже сохранена
+        this.stopReplay();
+        if (typeof Replay === 'undefined' || !Replay.enabled() || !Replay.worth(scenes, d.playerCountry)) { finish(); return; }
+        const replay = this.replay = new Replay(this.map, d);
+        const done = () => { if (this.replay === replay) { this.replay = null; finish(); } };
+        replay.play(scenes).then(done, error => { console.error(error); done(); });
+    }
+
+    // Пришёл новый мир или отчёт — прежний показ хода обрываем без его отчёта.
+    stopReplay() {
+        const replay = this.replay;
+        this.replay = null;
+        if (replay) replay.skip();
     }
 
     // После отчёта: сначала решения, которых ждёт ИИ, потом — конец игры.
@@ -468,7 +486,7 @@ class GameLoop {
         }
 
         document.getElementById('glob-influence').textContent = player.influence;
-        document.getElementById('glob-influence-sub').textContent = player.influence >= RULES.INFLUENCE_MAX ? 'максимум' : `+${RULES.INFLUENCE_PER_TURN}/ход`;
+        document.getElementById('glob-influence-sub').textContent = player.influence >= RULES.INFLUENCE_MAX ? 'макс.' : `+${RULES.INFLUENCE_PER_TURN}/ход`;
         this.ui.updateResourceStatus(this.data);
         this.ui.updateScienceBadge(this.data);
         const date = this.data.currentDate;

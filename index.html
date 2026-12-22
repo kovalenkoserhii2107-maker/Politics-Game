@@ -542,7 +542,7 @@ body { overscroll-behavior: none; }
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap">
 <link rel="stylesheet" href="css/campaign.css?v=fe17f3ba7c">
-<link rel="stylesheet" href="css/theme.css?v=89bbb40eaf">
+<link rel="stylesheet" href="css/theme.css?v=beaa155280">
 <link rel="stylesheet" href="css/map.css?v=976416c294">
 <link rel="stylesheet" href="css/start.css?v=5288a0c5d1">
 </head>
@@ -796,6 +796,7 @@ body { overscroll-behavior: none; }
                     <button id="save-game-btn">💾 Сохранить</button>
                     <button id="export-game-btn">📤 В файл</button>
                     <button id="new-game-btn">🔄 Новая игра</button>
+                    <button id="replay-btn" type="button"></button>
                 </div>
             </div>
         </div>
@@ -996,6 +997,7 @@ body { overscroll-behavior: none; }
         <span id="zoom-mode" style="color:var(--ui-accent-country);font-weight:700;margin-left:4px;">Глобальное (страны)</span>
     </div>
     <div id="toast"></div>
+    <div id="replay-curtain" hidden><button type="button">Пропустить ⏭</button></div>
     <button id="net-status" class="ui-element" type="button" hidden aria-label="Игроки и чат"></button>
     <div id="hotseat-screen" hidden role="dialog" aria-modal="true" aria-labelledby="hotseat-who">
         <div class="hotseat-card">
@@ -1039,20 +1041,21 @@ body { overscroll-behavior: none; }
 <script src="js/Unrest.js?v=cc715f7aee"></script>
 <script src="js/Trade.js?v=8f3185be41"></script>
 <script src="js/Council.js?v=f5ddde9199"></script>
-<script src="js/Nuclear.js?v=e286b7717d"></script>
+<script src="js/Nuclear.js?v=522b810f10"></script>
 <script src="js/World.js?v=e6d89fc240"></script>
 <script src="js/Credit.js?v=dce37b26c3"></script>
 <script src="js/Shipping.js?v=937805b97c"></script>
-<script src="js/Navy.js?v=36abf08cff"></script>
+<script src="js/Navy.js?v=0a4eb0529a"></script>
 <script src="js/Charts.js?v=8d11b491e8"></script>
 <script src="js/Finance.js?v=23af38408e"></script>
 <script src="js/FleetUI.js?v=b70006a400"></script>
-<script src="js/GameData.js?v=fdda613c74"></script>
+<script src="js/GameData.js?v=8fd1e2aa13"></script>
 <script src="js/AI.js?v=605e3e3eba"></script>
-<script src="js/MapEngine.js?v=b043c8e533"></script>
+<script src="js/MapEngine.js?v=6b3a65e492"></script>
+<script src="js/Replay.js?v=b1ec4136a4"></script>
 <script src="js/UIManager.js?v=2aa4ef767c"></script>
-<script src="js/GameLoop.js?v=92ef34aa78"></script>
+<script src="js/GameLoop.js?v=b7462a4da3"></script>
 <script src="js/Tutorial.js?v=53ff18fd7f"></script>
-<script src="js/main.js?v=71a856b474"></script>
+<script src="js/main.js?v=9371490b8d"></script>
 </body>
 </html>

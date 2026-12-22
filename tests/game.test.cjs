@@ -1771,3 +1771,31 @@ test('god mode provides unlimited funds, blocks attacks on player territory, and
     assert.equal(d.regions['RU-62'].owner, 'UA', 'region captured by player');
     assert.equal(d.regions['RU-62'].army.infantry, 1, 'surviving player troops entered region');
 });
+
+test('replay: a turn films own marches and battles, allied fights, visible fleets and strikes; far captures only change colour; nothing goes to the save', () => {
+    const { GameData, Navy } = engine();
+    const d = new GameData('UA', { scenario: 'war2024' });
+    const before = Object.fromEntries(Object.values(d.regions).map(r => [r.id, r.owner]));
+    d.regions['UA-2'].army.infantry = 500;
+    d.regions['UA-2'].army.tanks = 300;
+    d.regions['RU-62'].army = d.emptyArmy();
+    assert.equal(d.queueAttack('UA-2', 'RU-62', { infantry: 400, tanks: 300 }).ok, true);
+    const next = d.getValidMoveTargets('UA-2')[0];
+    assert.equal(d.queueMovement('UA-2', next, { infantry: 10 }).ok, true);
+    d.film({ t: 'nuke', to: 'RU-62', by: 'UA', kind: 'atom' });
+    d.film({ t: 'nuke', to: 'UA-2', by: 'RU', kind: 'atom', retaliation: true });
+    d.processOrders();
+    d.setOwner('BR-1', 'AR');
+    const mine = d.scenesFor('UA', before);
+    const battle = mine.find(s => s.t === 'battle');
+    assert.equal(battle.to, 'RU-62'); assert.equal(battle.was, 'RU'); assert.equal(battle.by, 'UA'); assert.equal(battle.won, true);
+    assert.deepEqual([...battle.from], ['UA-2']);
+    assert.equal(mine.filter(s => s.t === 'march' && s.to === next).length, 1);
+    assert.deepEqual(mine.filter(s => s.t === 'nuke').map(s => s.by).join(), 'RU', 'свой удар показан сразу, второй раз не нужен');
+    assert.deepEqual(mine.filter(s => s.t === 'flip').map(s => s.to).join(), 'BR-1');
+    // посторонним — только смена цвета
+    const far = d.scenesFor('AU', before);
+    assert.ok(!far.some(s => s.t === 'battle' || s.t === 'march'));
+    assert.ok(far.some(s => s.t === 'flip' && s.to === 'RU-62'));
+    assert.ok(!('scenes' in d.serialize()));
+});

@@ -147,6 +147,7 @@ class Nuclear {
         if (!retaliation) c.influence -= k.influence;
 
         const dead = Nuclear.hit(d, region, k.kill, k.people, k.ruin);
+        d.film({ t: 'nuke', to: regionId, by: cc, kind, retaliation });
         d.nuclear.fallout[regionId] = Math.max(d.nuclear.fallout[regionId] || 0, d.turn + k.fallout);
         let splashDead = 0;
         if (k.splash) {

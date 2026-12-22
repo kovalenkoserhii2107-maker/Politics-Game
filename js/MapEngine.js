@@ -96,6 +96,7 @@ class MapEngine {
         this.armyLayer = g('layer-armies');
         this.fleetLayer = g('layer-fleets');
         this.straitLayer = g('layer-straits');
+        g('layer-replay');                         // показ хода (Replay.js)
         this.seaZones = new Map();
         this.fleetTargets = null;
 
@@ -1162,6 +1163,24 @@ class MapEngine {
         this.falloutLayer.appendChild(fragment);
     }
 
+    // Дуга из a в b (t от 0 до 1): выгнута, чтобы встречные пути не сливались.
+    static arc(a, b) {
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const c = { x: (a.x + b.x) / 2 - dy * 0.18, y: (a.y + b.y) / 2 + dx * 0.18 };
+        const at = t => ({
+            x: (1 - t) * (1 - t) * a.x + 2 * (1 - t) * t * c.x + t * t * b.x,
+            y: (1 - t) * (1 - t) * a.y + 2 * (1 - t) * t * c.y + t * t * b.y,
+        });
+        at.control = c;
+        return at;
+    }
+
+    // Точка b или её копия за линией перемены дат — что ближе к a.
+    static nearCopy(a, b) {
+        const span = 832;   // ширина мира на карте (от −180° до 180°)
+        return { x: b.x - a.x > span / 2 ? b.x - span : a.x - b.x > span / 2 ? b.x + span : b.x, y: b.y };
+    }
+
     // --- стрелки приказов --------------------------------------------------------
     // Марш — светлая пунктирная стрелка, атака — красная сплошная. Приказы
     // по одному направлению сливаются в одну стрелку.
@@ -1183,23 +1202,14 @@ class MapEngine {
             if (o.cc !== this.data.playerCountry || !zones[o.from] || !zones[o.to]) continue;
             const id = `sea:${o.from}>${o.to}`;
             if (arrows.has(id)) continue;
-            const a = zones[o.from], b = zones[o.to];
-            // через линию перемены дат — к ближайшей копии точки
-            const span = 832;   // ширина мира на карте (от −180° до 180°)
-            const bx = b.x - a.x > span / 2 ? b.x - span : a.x - b.x > span / 2 ? b.x + span : b.x;
-            arrows.set(id, { kind: 'sea', a: { lx: a.x, ly: a.y }, b: { lx: bx, ly: b.y } });
+            arrows.set(id, { kind: 'sea', a: zones[o.from], b: MapEngine.nearCopy(zones[o.from], zones[o.to]) });
         }
         for (const { kind, from, to, a: pa, b: pb } of arrows.values()) {
-            const a = pa || this.data.getRegion(from), b = pb || this.data.getRegion(to);
+            const center = id => { const r = this.data.getRegion(id); return r && { x: r.lx, y: r.ly }; };
+            const a = pa || center(from), b = pb || center(to);
             if (!a || !b) continue;
-            // Дуга, чтобы встречные стрелки не сливались; концы отступают от
-            // центров, где стоят маркеры войск.
-            const dx = b.lx - a.lx, dy = b.ly - a.ly;
-            const c = { x: (a.lx + b.lx) / 2 - dy * 0.18, y: (a.ly + b.ly) / 2 + dx * 0.18 };
-            const at = t => ({
-                x: (1 - t) * (1 - t) * a.lx + 2 * (1 - t) * t * c.x + t * t * b.lx,
-                y: (1 - t) * (1 - t) * a.ly + 2 * (1 - t) * t * c.y + t * t * b.ly,
-            });
+            // концы отступают от центров, где стоят маркеры войск
+            const at = MapEngine.arc(a, b), c = at.control;
             const p0 = at(0.12), p1 = at(0.86);
             const d = `M${p0.x.toFixed(2)},${p0.y.toFixed(2)} Q${c.x.toFixed(2)},${c.y.toFixed(2)} ${p1.x.toFixed(2)},${p1.y.toFixed(2)}`;
             for (const cls of ['order-halo', `order-arrow ${kind}`]) {

@@ -917,3 +917,23 @@ body.hotseat-handoff #ui-layer > :not(#hotseat-screen) { visibility: hidden; }
 .fl-type-name small { display: block; font-weight: 400; font-size: 0.78rem; color: var(--text-3); margin-top: 2px; }
 .fl-type.off .fl-type-name { color: var(--text-3); }
 .fl-type .chip { flex: 0 0 auto; min-width: 48px; }
+
+/* ---------- показ хода на карте ---------- */
+#replay-curtain { position: absolute; inset: 0; z-index: 60; pointer-events: auto; display: flex; align-items: flex-end; justify-content: center; }
+#replay-curtain[hidden] { display: none; }
+#replay-curtain button {
+    margin-bottom: calc(24px + env(safe-area-inset-bottom)); min-height: 48px; padding: 0 22px; cursor: pointer;
+    background: var(--ui-bg); color: var(--text); border: 1px solid var(--line-2); border-radius: var(--r); font: inherit; font-weight: 700;
+}
+#layer-replay { pointer-events: none; }
+#world-map .region.recolor { transition: fill 0.5s, stroke 0.5s; }
+@media (max-width: 768px) { #replay-curtain button { margin-bottom: calc(92px + env(safe-area-inset-bottom)); } }
+.replay-token circle { stroke: #fff; stroke-width: 1.5; }
+.replay-token text { fill: #fff; font-size: 15px; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: rgba(0, 0, 0, 0.7); stroke-width: 2.5; }
+.replay-clash .ring { fill: none; stroke: #ffb020; stroke-width: 3; }
+.replay-clash .core { fill: #fff3d0; }
+.replay-clash text { fill: #fff; font-size: 13px; font-weight: 800; text-anchor: middle; paint-order: stroke; stroke: rgba(0, 0, 0, 0.8); stroke-width: 3.5; }
+.replay-nuke .ring { fill: none; stroke: #ffd27a; stroke-width: 4; }
+.replay-nuke .ball { fill: #ff7a1a; }
+.replay-nuke .core { fill: #fff; }
+.replay-nuke .sign { fill: #facc15; font-size: 40px; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: rgba(0, 0, 0, 0.75); stroke-width: 5; }
