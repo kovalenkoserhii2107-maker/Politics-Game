@@ -43,6 +43,11 @@ class MapEngine {
         this.cullCities = [];
         this.cullBadges = [];
         this.cullSeas = [];
+        // значки и подписи постоянного размера — для разбора наложений
+        this.seaLabels = [];
+        this.portMarks = [];
+        this.fleetMarks = [];
+        this.straitMarks = [];
         this.badges = [];
 
         this.buildLayers();
@@ -888,10 +893,11 @@ class MapEngine {
             text.style.fontSize = `min(${fit.toFixed(3)}px, calc(var(--sw) * 40))`;
             text.textContent = name;
             fragment.appendChild(text);
-            this.countryLabels.push({ el: text, fit });
+            this.countryLabels.push({ el: text, fit, x: sumX / sumW, y: sumY / sumW, text: name, own: countryId === this.data.playerCountry });
         }
         this.labelLayer.appendChild(fragment);
         this.updateLabelVisibility();
+        this.scheduleDeclutter();
     }
 
     screenArea(id) {
@@ -1059,19 +1065,86 @@ class MapEngine {
         };
         const occupy = b => cells(b, key => { if (!grid.has(key)) grid.set(key, []); grid.get(key).push(b); });
 
-        if (this.isRegionalZoom) {
-            for (const badge of this.badges) {
-                const p = screen(badge.x, badge.y);
-                if (!onScreen(p)) continue;
-                occupy({ x1: p.x - badge.w / 2 - 2, x2: p.x + badge.w / 2 + 2, y1: p.y - 10, y2: p.y + 10 });
+        const regional = this.isRegionalZoom;
+        // значок w×h со сдвигом dy: показать, если место свободно (или must)
+        const mark = (m, w, h, dy = 0, must = false) => {
+            const p = screen(m.x, m.y);
+            if (!onScreen(p)) return;
+            const box = { x1: p.x - w / 2 - 1, x2: p.x + w / 2 + 1, y1: p.y + dy - h / 2 - 1, y2: p.y + dy + h / 2 + 1 };
+            const show = must || !hit(box);
+            if (show) occupy(box);
+            m.el.classList.toggle('crowded', !show);
+            for (const extra of m.extra || []) extra.classList.toggle('crowded', !show);
+        };
+
+        // 1. свои войска и флот. Свои плашки, что налезли друг на друга,
+        //    складываются в одну — с общей силой.
+        const own = this.badges.filter(b => b.kind === 'own').sort((a, b) => b.power - a.power);
+        if (regional) {
+            const placed = [];
+            for (const b of own) {
+                b.p = screen(b.x, b.y);
+                const into = placed.find(q => Math.abs(q.p.x - b.p.x) < (q.w + b.w) / 2 && Math.abs(q.p.y - b.p.y) < 16);
+                b.el.classList.toggle('crowded', !!into);
+                for (const extra of b.extra || []) extra.classList.toggle('crowded', !!into);
+                if (into) { into.sum += b.power; continue; }
+                b.w = 20 + b.label.length * 6.6;
+                b.sum = b.power;
+                placed.push(b);
+            }
+            for (const b of placed) {
+                this.writeBadge(b, b.sum === b.power ? b.label : this.formatPower(b.sum));
+                mark(b, b.w, 16, 0, true);
             }
         }
+        for (const f of this.fleetMarks) if (f.own) mark(f, f.w, 16);
+        // 2. названия стран: своё, потом от крупных к мелким. Тесно — подпись
+        //    уменьшается и сдвигается вверх или вниз, и лишь потом прячется.
+        if (lod === 0) {
+            for (const c of this.countryLabels.filter(c => !c.small).sort((a, b) => (b.own - a.own) || b.fit - a.fit)) {
+                const p = screen(c.x, c.y);
+                if (!onScreen(p)) continue;
+                let spot = null;
+                for (const part of [1, 0.72, 0.5]) {
+                    const size = Math.min(40, c.fit * k) * part;
+                    if (size < 9) break;
+                    for (const shift of [0, -0.7, 0.7]) {
+                        const w = c.text.length * size * 0.66, y = p.y + shift * size;
+                        const box = { x1: p.x - w / 2, x2: p.x + w / 2, y1: y - size * 0.45, y2: y + size * 0.45 };
+                        if (hit(box)) continue;
+                        occupy(box);
+                        spot = { part, dy: shift * size };
+                        break;
+                    }
+                    if (spot) break;
+                }
+                c.el.classList.toggle('crowded', !spot);
+                if (!spot) continue;
+                c.el.style.fontSize = `min(${(c.fit * spot.part).toFixed(3)}px, calc(var(--sw) * ${40 * spot.part}))`;
+                c.el.setAttribute('y', (c.y + spot.dy / k).toFixed(2));
+            }
+        }
+        // 3. проливы: свои и закрытые — раньше прочих
+        const ring = regional ? 22 : 15;
+        for (const s of [...this.straitMarks].sort((a, b) => (b.own + b.blocked) - (a.own + a.blocked))) mark(s, ring, ring);
+        // 4. чужие войска и флоты с известной силой
+        if (regional) for (const b of this.badges) if (b.kind === 'ally' || b.kind === 'enemy') mark(b, b.w, 16);
+        for (const f of this.fleetMarks) if (!f.own) mark(f, f.w, 16);
+        // 5. войска соседей, о которых известно лишь, что они есть
+        if (regional) for (const b of this.badges) if (b.kind === 'unknown') mark(b, b.w, 16);
         const shownCities = this.cityItems.filter(c => c.cull.vis && (lod === 2 || (lod === 1 && c.tier === 1)));
         for (const c of shownCities) {
             const p = screen(c.x, c.y);
             c.p = p;
             if (onScreen(p)) occupy({ x1: p.x - 4, x2: p.x + 4, y1: p.y - 4, y2: p.y + 4 });
         }
+        // точки столиц среди названий стран — только на свободном месте
+        for (const c of this.cityItems) {
+            if (c.tier !== 1 || !c.cull.vis) continue;
+            const p = lod === 0 && regional ? screen(c.x, c.y) : null;
+            c.cull.el.classList.toggle('dot-crowded', !!p && hit({ x1: p.x - 4, x2: p.x + 4, y1: p.y - 4, y2: p.y + 4 }));
+        }
+        if (regional) for (const p of [...this.portMarks].sort((a, b) => b.own - a.own)) mark(p, 14, 14);
 
         const place = (item, p, centered) => {
             const w = item.text.length * item.size * 0.56 + 2, h = item.size + 2;
@@ -1109,6 +1182,8 @@ class MapEngine {
                 item.el.classList.toggle('crowded', !place(item, p, true));
             }
         }
+        // последними — моря: подпись стоит над центром зоны
+        if (regional) for (const s of this.seaLabels) mark(s, s.text.length * 6.2, 11, -18);
     }
 
     // --- выбор цели ---------------------------------------------------------
@@ -1283,15 +1358,13 @@ class MapEngine {
             } else {
                 continue;
             }
-            const w = 20 + label.length * 6.6;
             const outer = document.createElementNS(ns, 'g');
             outer.setAttribute('class', `army-badge ${kind}`);
             outer.setAttribute('transform', `translate(${region.lx},${region.ly})`);
-            outer.innerHTML = `<g class="badge-inner"><rect x="${-w / 2}" y="-8" width="${w}" height="16" rx="2"/>`
-                + `<rect class="badge-tick" x="${-w / 2 + 4}" y="-4" width="4" height="8"/>`
-                + `<text x="${-w / 2 + 12}" y="0.5">${label}</text></g>`;
             fragment.appendChild(outer);
-            this.badges.push({ x: region.lx, y: region.ly, w });
+            const badge = { el: outer, x: region.lx, y: region.ly, kind, power, label };
+            this.writeBadge(badge, label);
+            this.badges.push(badge);
             this.cullBadges.push({ el: outer, x: region.lx, y: region.ly, w: 0, h: 0, vis: true });
         }
         // рядом — войска союзников в области: свои зелёные, чужие синие, со щитом
@@ -1313,6 +1386,7 @@ class MapEngine {
                     + `<text x="${x + 4}" y="0.5">${label}</text></g>`;
                 fragment.appendChild(outer);
                 this.cullBadges.push({ el: outer, x: region.lx, y: region.ly, w: 0, h: 0, vis: true });
+                if (main) main.extra = [...(main.extra || []), outer];
                 x += w + 2;
             }
         }
@@ -1323,6 +1397,16 @@ class MapEngine {
         this.drawStraits();
         this.cull();
         this.scheduleDeclutter();
+    }
+
+    // Плашка значка войск: число по центру области, ширина — по числу.
+    writeBadge(badge, label) {
+        if (badge.shown === label) return;
+        badge.shown = label;
+        const w = badge.w = 20 + label.length * 6.6;
+        badge.el.innerHTML = `<g class="badge-inner"><rect x="${-w / 2}" y="-8" width="${w}" height="16" rx="2"/>`
+            + `<rect class="badge-tick" x="${-w / 2 + 4}" y="-4" width="4" height="8"/>`
+            + `<text x="${-w / 2 + 12}" y="0.5">${label}</text></g>`;
     }
 
     // --- моря, порты, флоты -------------------------------------------------------
@@ -1360,6 +1444,7 @@ class MapEngine {
             g.setAttribute('transform', `translate(${z.x},${z.y})`);
             g.innerHTML = `<g class="badge-inner"><text y="-15">${z.sea}</text></g>`;
             this.seaLayer.appendChild(g);
+            this.seaLabels.push({ el: g, x: z.x, y: z.y, text: z.sea });
         }
     }
 
@@ -1396,6 +1481,7 @@ class MapEngine {
         const ns = 'http://www.w3.org/2000/svg';
         const player = this.data.playerCountry;
         this.portLayer.innerHTML = '';
+        this.portMarks = [];
         for (const m of Shipping.portMarks(this.data)) {
             const region = this.data.regions[m.region];
             const g = document.createElementNS(ns, 'g');
@@ -1404,6 +1490,7 @@ class MapEngine {
             g.setAttribute('transform', `translate(${m.x},${m.y})`);
             g.innerHTML = `<title>Порт ${m.name} · уровень ${region.development.port}</title><g class="badge-inner"><circle r="7"/><text y="0.5">⚓</text></g>`;
             this.portLayer.appendChild(g);
+            this.portMarks.push({ el: g, x: m.x, y: m.y, own: region.owner === player });
         }
     }
 
@@ -1417,6 +1504,7 @@ class MapEngine {
         const zones = Navy.zones();
         const sight = Navy.sight(this.data, player);
         this.fleetLayer.innerHTML = '';
+        this.fleetMarks = [];
         for (const [zone, byCc] of Object.entries(this.data.navy || {})) {
             const z = zones[zone];
             if (!z) continue;
@@ -1429,7 +1517,8 @@ class MapEngine {
             const parts = Object.entries(sides).filter(([, p]) => p > 0);
             if (!parts.length) continue;
             const widths = parts.map(([, p]) => 26 + String(p).length * 6.6);
-            let x = -(widths.reduce((a, b) => a + b, 0) + (parts.length - 1) * 3) / 2;
+            const start = -(widths.reduce((a, b) => a + b, 0) + (parts.length - 1) * 3) / 2;
+            let x = start;
             const g = document.createElementNS(ns, 'g');
             g.setAttribute('class', 'fleet-mark');
             g.dataset.zone = zone;
@@ -1442,6 +1531,7 @@ class MapEngine {
                 return out;
             }).join('')}</g>`;
             this.fleetLayer.appendChild(g);
+            this.fleetMarks.push({ el: g, x: z.x, y: z.y, w: -2 * start, own: sides.own > 0 });
         }
     }
 
@@ -1453,6 +1543,7 @@ class MapEngine {
         const ns = 'http://www.w3.org/2000/svg';
         const player = this.data.playerCountry;
         this.straitLayer.innerHTML = '';
+        this.straitMarks = [];
         for (const [id, s] of Object.entries(STRAITS)) {
             const own = Shipping.keepers(this.data, id).includes(player);
             const pass = Shipping.passage(this.data, id, player);
@@ -1465,7 +1556,9 @@ class MapEngine {
             g.setAttribute('transform', `translate(${x},${y})`);
             g.innerHTML = `<title>${s.name}</title><g class="badge-inner"><circle r="11"/><text y="0.5">${icon}</text></g>`;
             this.straitLayer.appendChild(g);
+            this.straitMarks.push({ el: g, x, y, own, blocked: state === 'blocked' });
         }
+        this.scheduleDeclutter();
     }
 }
 
