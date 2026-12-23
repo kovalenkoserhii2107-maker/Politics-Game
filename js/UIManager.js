@@ -5,7 +5,16 @@
 // действий несут data-action, клики ловит один делегированный слушатель.
 // =====================================================================
 class UIManager {
+    // Окна, между которыми можно ходить «назад».
+    static WINDOWS = {
+        'gov-modal': 'Власть', 'diplo-modal': 'Дипломатия', 'finance-modal': 'Финансы', 'campaign-modal': 'Задания', 'fleet-modal': 'Флот',
+        'regions-modal': 'Области', 'science-modal': 'Наука', 'grand-modal': 'Проекты', 'straits-modal': 'Проливы', 'generals-modal': 'Генералы',
+        'history-modal': 'Журнал', 'stats-modal': 'Графики',
+    };
+
     constructor() {
+        this.modalParent = {};      // окно → из какого его открыли
+        this.justHidden = null;
         this.panel = document.getElementById('side-panel');
         this.badge = document.getElementById('panel-badge');
         this.zoomIndicator = document.getElementById('zoom-mode');
@@ -29,9 +38,11 @@ class UIManager {
         bind('close-history-btn', () => this.hideModal('history-modal'));
         bind('close-diplo-btn', () => this.hideModal('diplo-modal'));
         bind('close-science-btn', () => this.hideModal('science-modal'));
+        bind('close-generals-btn', () => this.hideModal('generals-modal'));
+        bind('close-search-btn', () => this.hideModal('search-modal'));
         bind('close-summary-btn', () => this.closeSummary());
 
-        for (const id of ['history-modal', 'gov-modal', 'finance-modal', 'straits-modal', 'grand-modal', 'fleet-modal', 'diplo-modal', 'campaign-modal', 'science-modal', 'chat-modal', 'stats-modal', 'regions-modal']) {
+        for (const id of ['history-modal', 'gov-modal', 'finance-modal', 'straits-modal', 'grand-modal', 'fleet-modal', 'diplo-modal', 'campaign-modal', 'science-modal', 'chat-modal', 'stats-modal', 'regions-modal', 'generals-modal', 'search-modal']) {
             const modal = document.getElementById(id);
             if (modal) modal.addEventListener('click', e => { if (e.target === modal) this.hideModal(id); });
         }
@@ -53,6 +64,12 @@ class UIManager {
                 else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
             }
         });
+        // раскрытые блоки карточки остаются раскрытыми при листании областей
+        this.openBlocks = new Set();
+        this.panel.addEventListener('toggle', e => {
+            const key = e.target.dataset?.block;
+            if (key && e.target.isConnected) this.openBlocks[e.target.open ? 'add' : 'delete'](key);
+        }, true);
         this.initSheetSwipe();
         this.initOrdersToggle();
     }
@@ -112,6 +129,15 @@ class UIManager {
     showModal(id) {
         const el = document.getElementById(id);
         if (!el) return;
+        // окно открыли из другого окна — в шапке появится «назад» к нему
+        if (!el.classList.contains('active')) {
+            const from = this.justHidden || document.querySelector('.modal.active')?.id;
+            if (!this.restoring) {
+                if (from && from !== id && UIManager.WINDOWS[from] && UIManager.WINDOWS[id]) this.modalParent[id] = from;
+                else delete this.modalParent[id];
+            }
+            this.syncBack(id);
+        }
         this.modalFocus = document.activeElement;
         el.classList.add('active');
         el.setAttribute('role', 'dialog');
@@ -122,9 +148,40 @@ class UIManager {
 
     hideModal(id) {
         const el = document.getElementById(id);
-        if (el) el.classList.remove('active');
+        if (el && el.classList.contains('active')) {
+            el.classList.remove('active');
+            // одно окно сменяет другое в том же обработчике — запомним, какое
+            this.justHidden = id;
+            setTimeout(() => { if (this.justHidden === id) this.justHidden = null; }, 0);
+        }
         this.syncModalAccess();
         if (!document.querySelector('.modal.active') && this.modalFocus?.isConnected) this.modalFocus.focus({ preventScroll: true });
+    }
+
+    syncBack(id) {
+        const header = document.querySelector(`#${id} .modal-header`), parent = this.modalParent[id];
+        let btn = header?.querySelector('.back-btn');
+        if (!parent) { btn?.remove(); return; }
+        if (!btn) {
+            btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'back-btn';
+            btn.addEventListener('click', () => this.modalBack(id));
+            header.prepend(btn);
+        }
+        btn.textContent = `‹ ${UIManager.WINDOWS[parent]}`;
+        btn.setAttribute('aria-label', `Назад: ${UIManager.WINDOWS[parent]}`);
+    }
+
+    // Закрыть окно; если его открыли из другого — вернуться туда.
+    modalBack(id) {
+        const parent = this.modalParent[id];
+        this.hideModal(id);
+        this.justHidden = null;
+        if (!parent || !this.onReopen) return;
+        delete this.modalParent[id];
+        this.restoring = true;
+        try { this.onReopen(parent); } finally { this.restoring = false; }
     }
 
     showTargetBanner(text) {
@@ -310,6 +367,15 @@ class UIManager {
         if (Diplomacy.isAllied(data, player, countryId)) html += cancel('alliance', '🛡️', 'Выйти из союза');
         else html += offer('alliance', '🛡️', 'Оборонительный союз', DIPLOMACY.ALLIANCE_COST, 'Защищаете друг друга');
 
+        if (Embargo.has(data, player, countryId)) html += row('lift-embargo', '🚫', 'Снять эмбарго', 'бесплатно', 'Отношения +10', true, 'ghost');
+        else {
+            const lost = Math.round(Math.min(EMBARGO.MAX, Embargo.weight(player)) * 100);
+            const allied = Diplomacy.isAllied(data, player, countryId);
+            html += row('embargo', '🚫', 'Торговое эмбарго', infl(EMBARGO.INFLUENCE), allied ? 'Сначала выйдите из союза'
+                : me.influence < EMBARGO.INFLUENCE ? `Нужно ${EMBARGO.INFLUENCE} влияния`
+                : `Их торговля ${lost ? `−${lost}%` : 'почти не пострадает'} · отношения ${EMBARGO.RELATION}`, !allied && me.influence >= EMBARGO.INFLUENCE);
+        }
+
         const tribute = human ? null : Diplomacy.willAccept(data, countryId, player, 'tribute');
         if (!human) {
             const tributeNote = me.influence < DIPLOMACY.TRIBUTE_COST ? `Нужно ${DIPLOMACY.TRIBUTE_COST} влияния`
@@ -439,6 +505,60 @@ class UIManager {
         document.getElementById('army-action-panel').style.display = 'none';
     }
 
+    // --- генералы и спецоперации ----------------------------------------------------
+    generalFace(g) {
+        const t = GENERAL_TRAITS[g.trait], rank = Generals.rank(g), next = GENERALS.RANK_XP[rank];
+        return `<span class="general-icon">${t.icon}</span><span class="general-text"><b>«${this.escape(g.name)}» <i>${'★'.repeat(rank)}</i></b>
+            <small>${t.name}: ${Generals.describe(g)}${next ? ` · до ранга ${rank + 1}: ${next - g.xp} поб.` : ''}</small></span>`;
+    }
+
+    // Выбор: кого нанять. region — куда назначить.
+    generalHire(data, regionId) {
+        const cc = data.playerCountry, me = data.countries[cc], cost = Generals.cost(data, cc);
+        if (Generals.list(data, cc).length >= GENERALS.MAX) return '';
+        const can = me.influence >= GENERALS.INFLUENCE && me.money >= cost && !data.gameOver;
+        return `<p class="hint">Новый генерал: ${this.money(cost)} и ${GENERALS.INFLUENCE} влияния.${can ? '' : ' Пока не хватает.'}</p>
+            <div class="general-hire">${Object.entries(GENERAL_TRAITS).map(([id, t]) => {
+                const v = Math.round((t.attack || t.defense || t.losses || t.upkeep) * 100);
+                return `<button type="button" class="mini-btn" data-action="general-hire" data-key="${id}" data-region="${regionId}" ${can ? '' : 'disabled'}>${t.icon} ${t.name}<small>${t.text} ${t.losses || t.upkeep ? '−' : '+'}${v}%</small></button>`;
+            }).join('')}</div>`;
+    }
+
+    generalBlock(data, region) {
+        const list = Generals.list(data, data.playerCountry);
+        const here = list.filter(g => g.region === region.id), away = list.filter(g => g.region !== region.id);
+        const rows = here.map(g => `<div class="general-line">${this.generalFace(g)}</div>`).join('');
+        const call = away.map(g => `<button type="button" class="mini-btn" data-action="general-move" data-id="${g.id}" data-region="${region.id}" ${g.moved === data.turn ? 'disabled' : ''}>
+            ${GENERAL_TRAITS[g.trait].icon} Вызвать «${this.escape(g.name)}»<small>${g.moved === data.turn ? 'уже переезжал' : `сейчас: ${this.escape(data.regions[g.region].name)}`}</small></button>`).join('');
+        const more = `${call ? `<div class="general-hire">${call}</div>` : ''}${this.generalHire(data, region.id)}`;
+        return `<div class="general-box">${rows}${more ? `<details ${this.openBlocks.has('general') ? 'open' : ''} data-block="general"><summary>🎖️ ${here.length ? 'Другие генералы' : 'Назначить генерала'} · ${list.length}/${GENERALS.MAX}</summary>${more}</details>` : ''}</div>`;
+    }
+
+    showGenerals(data) {
+        const list = Generals.list(data, data.playerCountry), capital = data.countries[data.playerCountry].capital;
+        document.getElementById('generals-content').innerHTML = `<p class="hint">Генерал усиливает войска той области, где стоит, — и когда они наступают, и когда обороняются. За победы растёт в ранге. Если область возьмут, а отойти некуда, он попадёт в плен.</p>`
+            + (list.length ? list.map(g => `<div class="general-line">${this.generalFace(g)}
+                <button type="button" class="mini-btn" data-action="goto-region" data-region="${g.region}">📍 ${this.escape(data.regions[g.region].name)}</button>
+                <button type="button" class="mini-btn" data-action="general-dismiss" data-id="${g.id}">Уволить</button></div>`).join('') : '<p class="muted center">Генералов пока нет.</p>')
+            + this.generalHire(data, capital);
+        this.showModal('generals-modal');
+    }
+
+    opsBlock(data, region) {
+        const cc = data.playerCountry, owner = data.countries[region.owner];
+        if (region.owner === cc || !owner.playable || Diplomacy.isAllied(data, cc, region.owner)) return '';
+        const queued = data.ops.find(o => o.cc === cc && o.region === region.id);
+        const rows = queued ? `<p class="hint">${OPS[queued.kind].icon} «${OPS[queued.kind].name}» — в плане хода, шанс ${queued.prob}%.</p>`
+            : Object.entries(OPS).map(([kind, op]) => {
+                const check = Ops.check(data, cc, region.id, kind);
+                return `<button type="button" class="diplo-act" data-action="op" data-key="${kind}" data-region="${region.id}" ${check.ok ? '' : 'disabled'}>
+                    <span class="da-icon">${op.icon}</span><span class="da-text"><b>${op.name}</b><small class="${check.ok ? '' : 'neg'}">${check.ok ? op.text : this.escape(check.reason)}</small></span>
+                    <span class="da-cost">${Ops.chance(data, cc, region.id, kind)}%<br>${this.money(Ops.cost(data, cc, kind))}</span></button>`;
+            }).join('');
+        return `<details class="ops-box" data-block="ops" ${this.openBlocks.has('ops') ? 'open' : ''}><summary>🕶️ Спецоперации</summary>
+            <p class="hint">Каждая — ещё ${OPS_RULES.INFLUENCE} влияния. Провал: отношения ${OPS_RULES.CAUGHT_RELATION}, влияние −${OPS_RULES.CAUGHT_INFLUENCE}.</p>${rows}</details>`;
+    }
+
     // --- карточка моря -----------------------------------------------------------
     // Та же шторка, что у области: без экономики и приказов войскам, зато с
     // эскадрой, чужими флотами и разведкой (FleetUI.seaCard).
@@ -476,13 +596,14 @@ class UIManager {
         const capital = data.regions[country.capital];
         document.getElementById('panel-tags').innerHTML = [
             this.relationTag(data, country.id),
-            capital ? this.tag(`🏛️ ${this.escape(capital.name)}`) : '',
+            capital ? `<button type="button" class="tag tag-link" data-action="goto-region" data-region="${capital.id}">🏛️ ${this.escape(capital.name)} ›</button>` : '',
             this.tag(`${stats.regions} обл.`),
             !data.isHuman(country.id) && country.playable ? this.tag(`${World.trait(data, country.id).icon} ${World.trait(data, country.id).name}`, World.traitId(data, country.id) === 'expansionist' ? 'war' : '') : '',
             CountriesDB[country.id]?.gdp ? this.tag(`💵 ВВП $${this.formatGdp(CountriesDB[country.id].gdp)}/чел.`) : '',
             Nuclear.isPower(data, country.id) ? this.tag(`☢️ Ядерная держава${isPlayer || data.nuclear.founders.includes(country.id) ? ` · ${Nuclear.describe(data, country.id)}` : ''}`, 'war') : '',
             Council.sanctioned(data, country.id) ? this.tag(`🚫 Санкции (ещё ${data.sanctions[country.id] - data.turn} ход.)`, 'truce') : '',
             Council.embargoed(data, country.id) ? this.tag('🔒 Эмбарго ООН', 'truce') : '',
+            Embargo.against(data, country.id).length ? this.tag(`🚫 Не торгуют: ${this.escape(Embargo.against(data, country.id).map(x => data.countries[x].name).join(', '))}`, 'truce') : '',
             data.un.peacekeepers[country.id] ? this.tag('🪖 Миротворцы ООН', '') : '',
             Council.taken(data, country.id) ? this.tag(`Захватила: ${Council.regionsWord(Council.taken(data, country.id))}`, 'war') : '',
             Unrest.civilWar(data, country.id) ? this.tag('🔥 Гражданская война', 'war')
@@ -518,7 +639,9 @@ class UIManager {
         this.headLoyalty = region.loyalty;
         document.getElementById('panel-title').textContent = region.name;
         document.getElementById('panel-owner-wrap').style.display = 'block';
-        document.getElementById('panel-owner').textContent = country.name;
+        const ownerBtn = document.getElementById('panel-owner');
+        ownerBtn.textContent = country.name;
+        ownerBtn.dataset.country = country.id;
         document.getElementById('panel-color').style.background = country.color;
 
         const tags = [this.relationTag(data, region.owner)];
@@ -529,6 +652,7 @@ class UIManager {
         if (Nuclear.fallout(data, region.id)) tags.push(this.tag(`☢️ Заражение: ещё ${data.nuclear.fallout[region.id] - data.turn} ход., налогов нет`, 'war'));
         const seas = Navy.seasOf(region.id);
         if (seas.length) tags.push(this.tag(`🌊 ${seas.map(z => Navy.zones()[z].name).join(', ')}`, ''));
+        if (Seasons.winter(data, region)) tags.push(this.tag(`❄️ Зима: оборона +${Math.round((SEASONS.WINTER_DEFENSE - 1) * 100)}%`, ''));
         if (Navy.blockaded(data, region)) tags.push(this.tag('⚓ Блокада с моря: порт стоит', 'war'));
         if (region.owner !== player && Navy.watched(data, player).has(region.id)) tags.push(this.tag('⛴ Наш флот у берега: гарнизон виден'));
         if (data.revolts[region.id]) tags.push(this.tag('🔥 Восстание', 'war'));
@@ -564,6 +688,9 @@ class UIManager {
                     </button>
                 </div>`;
         }
+        if (isOwner) html += this.generalBlock(data, region);
+        else if (canSeeGarrison) html += Generals.at(data, region.owner, region.id).map(g => `<div class="general-line">${this.generalFace(g)}</div>`).join('');
+        html += this.opsBlock(data, region);
         html = this.unrestBlock(data, region) + this.nuclearBlock(data, region) + this.operationBlock(data, region) + this.garrisonBlock(data, region) + html;
         if (data.multiplayer) html += `<button class="mini-btn ping-btn" data-action="ping" data-region="${region.id}">📍 Показать игрокам</button>`;
         document.getElementById('region-army-container').innerHTML = html;
@@ -675,7 +802,7 @@ class UIManager {
         for (const [key, icon, cls, label] of groups) {
             for (const { order, index } of mine[key]) {
                 items.push(`<li class="order order-${cls}">
-                    <span>${icon} ${this.escape(label(order))}</span>
+                    <button type="button" class="order-go" data-action="goto-region" data-region="${order.to || order.target || order.regionId}">${icon} ${this.escape(label(order))}</button>
                     <button class="cancel-order-btn" data-type="${key}" data-order-index="${index}" title="Отменить приказ">×</button></li>`);
             }
         }
@@ -686,6 +813,11 @@ class UIManager {
             items.push(`<li class="order order-sea">
                 <span>⛴ ${this.escape(`${zones[o.from]?.name} ➔ ${zones[o.to]?.name}`)} (${what})</span>
                 <button class="cancel-order-btn" data-type="naval" data-from="${o.from}" data-to="${o.to}" title="Отменить поход">×</button></li>`);
+        }
+        for (const o of data.ops.filter(x => x.cc === cc)) {
+            items.push(`<li class="order order-recon">
+                <button type="button" class="order-go" data-action="goto-region" data-region="${o.region}">${OPS[o.kind].icon} ${this.escape(`${OPS[o.kind].name}: ${data.regions[o.region].name}`)} (${o.prob}%)</button>
+                <button class="cancel-order-btn" data-type="op" data-region="${o.region}" title="Отменить операцию">×</button></li>`);
         }
         for (const o of data.navalRecon.filter(x => x.cc === cc)) {
             items.push(`<li class="order order-recon">
@@ -708,6 +840,8 @@ class UIManager {
         this.hideModal('fleet-modal');
         this.hideModal('diplo-modal');
         this.hideModal('campaign-modal');
+        this.hideModal('generals-modal');
+        this.hideModal('search-modal');
         this.onSummaryClose = onClose;
 
         document.getElementById('summary-title').textContent = `Итоги на ${turnData.date}`;
@@ -739,6 +873,7 @@ class UIManager {
     logBlock(log) {
         let html = `<div class="log-entry ${log.success ? 'ok' : 'fail'}"><div class="log-message">${this.escape(log.message)}</div>`;
         if (log.detail) html += `<div class="log-detail">${this.escape(log.detail)}</div>`;
+        if (log.region) html += `<button type="button" class="log-go" data-action="goto-region" data-region="${log.region}">📍 На карте</button>`;
         if (log.losses) {
             const describe = (obj, prefix) => Object.keys(obj)
                 .filter(id => obj[id] > 0)
@@ -1573,7 +1708,8 @@ class UIManager {
             </div>`;
         }).join('');
         document.getElementById('gov-economy').innerHTML = html
-            + `<p class="hint">Цены мирового рынка растут, когда товара не хватает, и падают при избытке. Воюющая страна под блокадой торгует только на ${Math.round(ECONOMY.WAR_TRADE * 100)}%.</p>`;
+            + `<p class="hint">Цены мирового рынка растут, когда товара не хватает, и падают при избытке. Воюющая страна под блокадой торгует только на ${Math.round(ECONOMY.WAR_TRADE * 100)}%.</p>`
+            + (Embargo.reach(data, player.id) < 0.995 ? `<p class="hint neg">🚫 Эмбарго: торговля −${Math.round((1 - Embargo.reach(data, player.id)) * 100)}%.${Embargo.against(data, player.id).length ? ` Против нас: ${this.escape(Embargo.against(data, player.id).map(x => data.countries[x].name).join(', '))}.` : ''}</p>` : '');
     }
 
     // Три значка в верхней панели: зелёный — хватает, жёлтый — докупаем,

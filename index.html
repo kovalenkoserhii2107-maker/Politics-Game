@@ -542,7 +542,7 @@ body { overscroll-behavior: none; }
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap">
 <link rel="stylesheet" href="css/campaign.css?v=fe17f3ba7c">
-<link rel="stylesheet" href="css/theme.css?v=c8dd290708">
+<link rel="stylesheet" href="css/theme.css?v=d150d25ee1">
 <link rel="stylesheet" href="css/map.css?v=983b40bfc5">
 <link rel="stylesheet" href="css/start.css?v=3c5d3289f1">
 </head>
@@ -722,6 +722,7 @@ body { overscroll-behavior: none; }
     </div>
 
     <div id="map-controls" class="ui-element">
+        <button class="map-btn" id="search-btn" aria-label="Поиск по карте">🔍</button>
         <button class="map-btn" id="zoom-in-btn" aria-label="Приблизить">+</button>
         <button class="map-btn" id="zoom-out-btn" aria-label="Отдалить">−</button>
         <button class="map-btn" id="home-btn" aria-label="К моей стране">◎</button>
@@ -740,6 +741,24 @@ body { overscroll-behavior: none; }
         <span id="target-text">Выберите цель</span>
         <button id="target-list-btn">📋 Списком</button>
         <button id="target-cancel">Отмена</button>
+    </div>
+
+    <div id="advisor" class="ui-element" aria-label="Что требует внимания" hidden></div>
+
+    <div id="search-modal" class="modal ui-element" role="dialog" aria-modal="true" aria-labelledby="search-title">
+        <div class="modal-content">
+            <div class="modal-header"><h2 id="search-title">Куда перейти</h2><button class="close-btn" id="close-search-btn" aria-label="Закрыть поиск">✕</button></div>
+            <form id="search-form"><label class="sr-only" for="search-input">Страна, область, город или море</label>
+                <input id="search-input" type="search" autocomplete="off" autocorrect="off" enterkeyhint="go" placeholder="Страна, область, город, море…"></form>
+            <div id="search-results" class="modal-body"></div>
+        </div>
+    </div>
+
+    <div id="generals-modal" class="modal ui-element" role="dialog" aria-modal="true" aria-labelledby="generals-title">
+        <div class="modal-content">
+            <div class="modal-header"><h2 id="generals-title">🎖️ Генералы</h2><button class="close-btn" id="close-generals-btn" aria-label="Закрыть">✕</button></div>
+            <div id="generals-content" class="modal-body"></div>
+        </div>
     </div>
 
     <div id="campaign-modal" class="modal ui-element" role="dialog" aria-modal="true" aria-labelledby="campaign-title">
@@ -778,6 +797,7 @@ body { overscroll-behavior: none; }
             </div>
             <div class="modal-body">
                 <button class="gov-diplo" type="button" data-action="open-diplo">🤝 Дипломатия, союзы и войны<span id="gov-war-note"></span></button>
+                <button class="gov-diplo" type="button" data-action="open-generals">🎖️ Генералы<span id="gov-general-note"></span></button>
                 <button class="gov-diplo" type="button" data-action="open-grand">🚀 Национальные проекты<span id="gov-grand-note"></span></button>
                 <div class="gov-section" id="gov-economy-section"><h3>Экономика · ресурсы на ход</h3>
                     <div id="gov-economy"></div>
@@ -951,15 +971,17 @@ body { overscroll-behavior: none; }
         <div class="panel-head" id="panel-head">
             <div class="sheet-handle" id="sheet-handle" aria-label="Закрыть"></div>
             <div class="panel-head-row">
+                <button class="panel-nav" id="panel-back" type="button" hidden>‹</button>
                 <div id="panel-badge" class="badge">Уровень</div>
                 <span class="panel-head-name" id="panel-head-name"></span>
+                <span class="panel-pager" id="panel-pager" hidden><button class="panel-nav" id="panel-prev" type="button" aria-label="Предыдущая моя область">‹</button><button class="panel-nav" id="panel-next" type="button" aria-label="Следующая моя область">›</button></span>
                 <button class="close-btn" id="close-panel-btn" type="button" aria-label="Закрыть">✕</button>
             </div>
         </div>
         <h2 id="panel-title">Название</h2>
         <div id="panel-owner-wrap">
             <span id="panel-color" class="owner-flag"></span>
-            Владелец: <span id="panel-owner" style="color:#fff;font-weight:700;">Страна</span>
+            Владелец: <button type="button" id="panel-owner" data-action="open-country">Страна</button>
         </div>
         <div id="panel-tags"></div>
 
@@ -1011,6 +1033,7 @@ body { overscroll-behavior: none; }
         <span id="zoom-mode" style="color:var(--ui-accent-country);font-weight:700;margin-left:4px;">Глобальное (страны)</span>
     </div>
     <div id="toast"></div>
+    <div id="herald" class="herald" role="status" aria-live="polite" hidden></div>
     <div id="replay-curtain" hidden><button type="button">Пропустить ⏭</button></div>
     <button id="net-status" class="ui-element" type="button" hidden aria-label="Игроки и чат"></button>
     <div id="hotseat-screen" hidden role="dialog" aria-modal="true" aria-labelledby="hotseat-who">
@@ -1046,31 +1069,37 @@ body { overscroll-behavior: none; }
 <!-- Движок -->
 <script src="js/UnitsDB.js?v=8ed53808f1"></script>
 <script src="js/Tech.js?v=e9c5d91c71"></script>
-<script src="js/Economy.js?v=da564f5bf9"></script>
-<script src="js/Diplomacy.js?v=726448aa0e"></script>
+<script src="js/Economy.js?v=e15ead334d"></script>
+<script src="js/Diplomacy.js?v=59858cd6dc"></script>
 <script src="js/Net.js?v=4cefb68e70"></script>
 <script src="js/Missions.js?v=fe83f7c237"></script>
 <script src="js/Score.js?v=d23c54cb44"></script>
 <script src="js/Events.js?v=57ad1f5d70"></script>
-<script src="js/Unrest.js?v=cc715f7aee"></script>
+<script src="js/Unrest.js?v=b5555c4884"></script>
 <script src="js/Trade.js?v=8f3185be41"></script>
 <script src="js/Council.js?v=f5ddde9199"></script>
 <script src="js/Nuclear.js?v=7562d46f89"></script>
 <script src="js/World.js?v=e6d89fc240"></script>
 <script src="js/Credit.js?v=dce37b26c3"></script>
 <script src="js/Grand.js?v=adb2dc59e6"></script>
+<script src="js/Generals.js?v=c1a95785ab"></script>
+<script src="js/Ops.js?v=7d8e2f66e0"></script>
+<script src="js/Seasons.js?v=2464bcf916"></script>
+<script src="js/Embargo.js?v=2e3d628446"></script>
 <script src="js/Shipping.js?v=937805b97c"></script>
-<script src="js/Navy.js?v=74d4f4f094"></script>
+<script src="js/Navy.js?v=ae93f8f128"></script>
 <script src="js/Charts.js?v=8d11b491e8"></script>
 <script src="js/Finance.js?v=81e06eb1d8"></script>
 <script src="js/FleetUI.js?v=fbbafbefdd"></script>
-<script src="js/GameData.js?v=ba13cb49e3"></script>
-<script src="js/AI.js?v=5f1652745b"></script>
-<script src="js/MapEngine.js?v=8dc38735f5"></script>
-<script src="js/Replay.js?v=b1ec4136a4"></script>
-<script src="js/UIManager.js?v=6517375356"></script>
-<script src="js/GameLoop.js?v=e67df5018a"></script>
+<script src="js/GameData.js?v=220b8467df"></script>
+<script src="js/AI.js?v=5afff62664"></script>
+<script src="js/MapEngine.js?v=537103c030"></script>
+<script src="js/Herald.js?v=7193ecf5cd"></script>
+<script src="js/Replay.js?v=ac2fc24f18"></script>
+<script src="js/Nav.js?v=301d5c1aa4"></script>
+<script src="js/UIManager.js?v=a501be0349"></script>
+<script src="js/GameLoop.js?v=7426841163"></script>
 <script src="js/Tutorial.js?v=1470f7dcbf"></script>
-<script src="js/main.js?v=9420a2fea1"></script>
+<script src="js/main.js?v=db61e43d84"></script>
 </body>
 </html>

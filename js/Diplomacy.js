@@ -92,6 +92,7 @@ class Diplomacy {
         const power = cc => Math.max(1, d.calculateMilitaryPower(cc));
         const ratio = power(other) / power(ai);   // во сколько раз предлагающий сильнее
         if (d.isAtWar(ai, other)) return { likely: false, reason: 'Вы воюете' };
+        if (kind !== 'tribute' && (Embargo.has(d, ai, other) || Embargo.has(d, other, ai))) return { likely: false, reason: 'Сначала снимите эмбарго' };
         if (kind === 'deal') {
             if (rel < DIPLOMACY.DEAL_MIN_RELATION) return { likely: false, reason: 'Нужны отношения от 0' };
             return { likely: true, reason: 'Выгодно обеим сторонам' };
@@ -150,6 +151,8 @@ class Diplomacy {
 
     static sign(d, a, b, kind) {
         const key = d.pairKey(a, b);
+        delete d.embargo[Embargo.key(a, b)]; delete d.embargo[Embargo.key(b, a)];
+        d.film({ t: 'treaty', by: a, was: b, kind });
         if (kind === 'deal') { d.deals[key] = d.turn; Diplomacy.changeRelation(d, a, b, 10); }
         if (kind === 'pact') { d.pacts[key] = d.turn + DIPLOMACY.PACT_TURNS; Diplomacy.changeRelation(d, a, b, 10); }
         if (kind === 'alliance') { d.alliances[key] = d.turn; Diplomacy.changeRelation(d, a, b, 20); }
@@ -234,6 +237,7 @@ class Diplomacy {
             let target = (known.get(a) || 0) + (known.get(b) || 0);
             if (key in d.alliances) target = 100;
             else if (key in d.deals) target = Math.max(50, target);
+            if (Embargo.has(d, a, b) || Embargo.has(d, b, a)) target = Math.min(target, EMBARGO.DRIFT);
             if (d.isAtWar(a, b)) target = -100;
             if (rel < target) Diplomacy.changeRelation(d, a, b, 1);
             else if (rel > target) Diplomacy.changeRelation(d, a, b, -1);

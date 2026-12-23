@@ -1279,7 +1279,10 @@ class MapEngine {
             if (arrows.has(id)) continue;
             arrows.set(id, { kind: 'sea', a: zones[o.from], b: MapEngine.nearCopy(zones[o.from], zones[o.to]) });
         }
-        for (const { kind, from, to, a: pa, b: pb } of arrows.values()) {
+        // новая стрелка один раз прорисовывается от начала к цели
+        const known = this.knownArrows || new Set();
+        this.knownArrows = new Set(arrows.keys());
+        for (const [id, { kind, from, to, a: pa, b: pb }] of arrows) {
             const center = id => { const r = this.data.getRegion(id); return r && { x: r.lx, y: r.ly }; };
             const a = pa || center(from), b = pb || center(to);
             if (!a || !b) continue;
@@ -1290,7 +1293,8 @@ class MapEngine {
             for (const cls of ['order-halo', `order-arrow ${kind}`]) {
                 const path = document.createElementNS(ns, 'path');
                 path.setAttribute('d', d);
-                path.setAttribute('class', cls);
+                path.setAttribute('class', known.has(id) ? cls : `${cls} fresh`);
+                if (!known.has(id) && kind === 'attack') path.setAttribute('pathLength', '1');
                 if (cls !== 'order-halo') path.setAttribute('marker-end', `url(#arrow-${kind})`);
                 fragment.appendChild(path);
             }
@@ -1339,6 +1343,7 @@ class MapEngine {
         const fragment = document.createDocumentFragment();
         const watched = typeof Navy !== 'undefined' ? Navy.watched(this.data, player) : new Set();
 
+        const led = new Set(Generals.list(this.data, player).map(g => g.region));
         for (const region of Object.values(this.data.regions)) {
             const power = this.data.calculateRegionMilitaryPower(region.id);
             const isOwner = region.owner === player;
@@ -1347,7 +1352,7 @@ class MapEngine {
             let kind, label;
             if (isOwner) {
                 if (power <= 0) continue;
-                kind = 'own'; label = this.formatPower(power);
+                kind = 'own'; label = (led.has(region.id) ? '★' : '') + this.formatPower(power);
             } else if (Diplomacy.isAllied(this.data, player, region.owner)) {
                 if (power <= 0) continue;
                 kind = 'ally'; label = this.formatPower(power);

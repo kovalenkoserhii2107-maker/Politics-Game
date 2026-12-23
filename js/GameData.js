@@ -87,6 +87,9 @@ class GameData {
         Council.init(this);
         Credit.init(this);          // облигации и программы МВФ
         Grand.init(this);           // национальные проекты
+        Generals.init(this);        // генералы
+        Ops.init(this);             // спецоперации этого хода
+        Embargo.init(this);         // торговые эмбарго
         Shipping.init(this);        // режимы проливов
         Navy.init(this);            // военный флот в морях
         this.diploEvents = [];      // что случилось в дипломатии между отчётами хода
@@ -159,9 +162,17 @@ class GameData {
     // записывает свои команды, а сервер повторяет их у себя от его имени.
     act(name, ...args) {
         if (!Object.hasOwn(GameData.COMMANDS, name)) throw new Error(`Неизвестная команда ${name}`);
-        const result = this[name](...args);
+        const result = this.acting(this.playerCountry, () => this[name](...args));
         if (this.recorder) this.recorder.push({ name, args: structuredClone(args) });
         return result;
+    }
+
+    // Кто распоряжается прямо сейчас: своё объявление войны или договор
+    // игрок видит сразу, в показе хода повторять незачем (film, scenesFor).
+    acting(cc, fn) {
+        const before = this.actor;
+        this.actor = cc;
+        try { return fn(); } finally { this.actor = before; }
     }
 
     // Повтор чужих команд на сервере. Команду, где указана чужая страна,
@@ -175,7 +186,7 @@ class GameData {
                 if (slot === undefined || !args) { failed++; continue; }
                 if (slot >= 0 && args[slot] !== undefined && args[slot] !== cc) { failed++; continue; }
                 try {
-                    const result = this[command.name](...args);
+                    const result = this.acting(cc, () => this[command.name](...args));
                     if (result === false || result === null || (result && result.ok === false)) failed++;
                 } catch (e) { failed++; }
             }
@@ -626,6 +637,7 @@ class GameData {
         Council.recordWar(this, attacker, target, mandate ? target : attacker);
         for (const ally of joined) Council.recordWar(this, ally, attacker, attacker);
         const name = cc => this.countries[cc].name;
+        this.film({ t: 'war', by: attacker, was: target, joined });
         for (const ally of joined) {
             if (this.isHuman(ally)) this.diploEvents.push({ type: 'alliance', for: ally, message: `🛡️ ${name(attacker)} напала на вашего союзника ${name(target)} — по договору вы вступили в войну.` });
             if (this.isHuman(target)) this.diploEvents.push({ type: 'alliance', for: target, message: `🛡️ Союзник ${name(ally)} вступил в войну на вашей стороне против ${name(attacker)}.` });
@@ -870,6 +882,7 @@ class GameData {
         this.truces.set(key, this.turn + RULES.TRUCE_TURNS);
         Council.endWar(this, a, b);
         Diplomacy.onPeace(this, a, b);
+        this.film({ t: 'peace', by: a, was: b });
         // приказы на атаку между бывшими врагами теряют смысл
         for (let i = this.orders.attacks.length - 1; i >= 0; i--) {
             const o = this.orders.attacks[i], target = this.regions[o.to];
@@ -1220,6 +1233,7 @@ class GameData {
         if (scene.t === 'march' || scene.t === 'sail') {
             if (this.scenes.some(s => s.t === scene.t && s.cc === scene.cc && s.from === scene.from && s.to === scene.to)) return;
         }
+        if (this.actor) scene.seen = this.actor;
         this.scenes.push(scene);
     }
 
@@ -1230,7 +1244,12 @@ class GameData {
         const all = this.scenes || [];
         const friend = x => x === cc || Diplomacy.isAllied(this, x, cc);
         const sight = Navy.sight(this, cc);
-        const out = all.filter(s => s.t === 'march' ? s.cc === cc
+        const near = new Set(this.neighbourCountries(cc));
+        const out = all.filter(s => s.t === 'march' || s.t === 'recruit' || s.t === 'built' || s.t === 'launch' ? s.cc === cc
+            : s.t === 'war' || s.t === 'peace' ? s.seen !== cc
+            : s.t === 'treaty' ? s.seen !== cc && (s.by === cc || s.was === cc || s.kind === 'alliance' && (near.has(s.by) || near.has(s.was)))
+            : s.t === 'revolt' ? s.cc === cc || near.has(s.cc)
+            : s.t === 'op' ? s.by === cc || s.was === cc
             : s.t === 'sail' ? friend(s.cc) || sight.has(s.from) || sight.has(s.to)
             : s.t === 'sea' ? friend(s.a) || friend(s.b) || sight.has(s.zone)
             : s.t === 'battle' ? [...s.coalition, s.was, ...s.helpers].some(friend)
@@ -1264,6 +1283,8 @@ class GameData {
             }
         }
 
+        Ops.resolve(this, logs);
+
         // 2. Набор: деньги списаны при заказе, войска приходят сейчас
         for (const order of this.orders.recruitment) {
             const region = this.getRegion(order.regionId);
@@ -1274,6 +1295,7 @@ class GameData {
                 continue;
             }
             region.army[order.unitId] += order.amount;
+            if (mine(order)) this.film({ t: 'recruit', cc: order.country, to: order.regionId, n: order.amount });
             if (mine(order)) logs.push({ for: order.country, success: true, message: `В ${region.name} набрано: +${order.amount} ${UnitsDB[order.unitId].name}.` });
         }
 
@@ -1318,7 +1340,8 @@ class GameData {
             const result = this.resolveBattle(orders);
             if (!result) continue;
             this.film({ t: 'battle', to, from: [...new Set(orders.filter(o => result.coalition.includes(o.country)).map(o => o.from))],
-                by: result.attacker, was: result.defender, coalition: result.coalition, helpers: result.helpers, won: result.won });
+                by: result.attacker, was: result.defender, coalition: result.coalition, helpers: result.helpers, won: result.won,
+                wet: orders.filter(o => o.landing).map(o => o.from) });
             const viewers = [...result.coalition, result.defender, ...(result.helpers || [])].filter((cc, i, all) => this.isHuman(cc) && all.indexOf(cc) === i);
             // каждому участнику — своя запись: победа с его стороны
             for (const cc of viewers) {
@@ -1369,10 +1392,11 @@ class GameData {
         };
         for (const o of this.orders.attacks) if (o.country === cc && o.to === targetId) add(o.from, o.forces);
         const orders = this.orders.attacks.filter(o => o.country === cc && o.to === targetId);
-        if (extra) { add(fromId, extra); orders.push({ forces: extra, landing }); }
+        if (extra) { add(fromId, extra); orders.push({ from: fromId, forces: extra, landing }); }
         const flank = GameData.flankBonus(directions.size);
         const shore = Navy.shoreBonus(this, target, [cc]);
-        const attack = this.sidePower(forces, cc, 'baseAttack', target.army) * (1 + flank) * (1 + shore) * Navy.landingFactor(orders);
+        const attack = this.sidePower(forces, cc, 'baseAttack', target.army) * (1 + flank) * (1 + shore) * Navy.landingFactor(orders)
+            * (1 + Generals.share(this, cc, orders, 'attack'));
         const needed = this.defensePower(target, forces) * RULES.ATTACK_ADVANTAGE;
         return { attack, needed, ratio: attack / Math.max(1, needed), directions: directions.size, flank, shore };
     }
@@ -1412,8 +1436,9 @@ class GameData {
         const defForces = { ...target.army };
         const powerOf = {};
         let powerAtt = 0;
+        const led = (cc, key) => Generals.share(this, cc, sources.filter(s => s.country === cc).map(s => ({ from: s.region.id, forces: s.sent })), key);
         for (const cc of coalition) {
-            powerOf[cc] = this.sidePower(byCountry[cc], cc, 'baseAttack', defForces);
+            powerOf[cc] = this.sidePower(byCountry[cc], cc, 'baseAttack', defForces) * (1 + led(cc, 'attack'));
             powerAtt += powerOf[cc];
         }
         const joint = coalition.length > 1;
@@ -1437,7 +1462,8 @@ class GameData {
         // теряет больше обороняющегося, при подавляющем перевесе — наоборот.
         const ratio = powerAtt / powerDef;
         let success = ratio >= RULES.ATTACK_ADVANTAGE;
-        let defLossPct = Math.min(0.6, Math.max(0.05, 0.15 * ratio)) * Tech.factor(this.countries[defender], 'losses');
+        let defLossPct = Math.min(0.6, Math.max(0.05, 0.15 * ratio)) * Tech.factor(this.countries[defender], 'losses')
+            * (1 - Generals.bonus(this, defender, target.id, 'losses'));
         let attLossBase = Math.min(0.6, Math.max(0.05, 0.2 / ratio));
 
         const isPlayerGodAttack = this.cheatMode && coalition.includes(this.playerCountry);
@@ -1469,7 +1495,7 @@ class GameData {
         for (const cc of coalition) {
             const attLossPct = (isPlayerGodAttack && cc === this.playerCountry)
                 ? 0
-                : attLossBase * Tech.factor(this.countries[cc], 'losses');
+                : attLossBase * Tech.factor(this.countries[cc], 'losses') * (1 - led(cc, 'losses'));
             const mine = sources.map((src, i) => ({ src, i })).filter(x => x.src.country === cc);
             for (const unitId of Object.keys(UnitsDB)) {
                 const total = byCountry[cc][unitId];
@@ -1499,6 +1525,14 @@ class GameData {
         if (landing < 1) extra.push(`Высадка с моря: −${Math.round((1 - landing) * 100)}% к удару.`);
         if (shore) extra.push(`Огонь флота с моря: +${Math.round(shore * 100)}%.`);
         if (isPlayerGodAttack) extra.push('Все войска противника в области уничтожены.');
+        const commanders = [...new Set(sources.filter(s => Object.values(s.sent).some(n => n > 0)))]
+            .flatMap(s => Generals.at(this, s.country, s.region.id)).map(g => `«${g.name}»`);
+        if (commanders.length) extra.push(`Наступлением командовал ${[...new Set(commanders)].join(', ')}.`);
+        const holders = Generals.at(this, defender, target.id).map(g => `«${g.name}»`);
+        if (holders.length) extra.push(`Обороной командовал ${holders.join(', ')}.`);
+        if (Seasons.winter(this, target)) extra.push(`Зима: оборона +${Math.round((SEASONS.WINTER_DEFENSE - 1) * 100)}%.`);
+        const report = retreat => extra.push(...Generals.afterBattle(this, { target: target.id, defender, attacker, won: success, retreat,
+            sources: sources.filter(s => Object.values(s.sent).some(n => n > 0)).map(s => ({ from: s.region.id, country: s.country })) }));
         let message;
 
         if (success) {
@@ -1515,6 +1549,7 @@ class GameData {
                 }
             }
             target.army = this.emptyArmy();
+            report(retreat ? retreat.id : null);
             // войска союзников отходят к себе домой
             for (const g of helpers) this.recallGarrison(target.id, g.cc);
             // в область входят войска нового хозяина, союзники возвращаются домой
@@ -1531,6 +1566,7 @@ class GameData {
             for (const s of survivorsBySource) {
                 for (const unitId of Object.keys(UnitsDB)) s.region.army[unitId] += s.left[unitId];
             }
+            report(null);
             message = `${names}: наступление на ${target.name} (${defenderName}) отбито.`;
         }
 
@@ -1539,7 +1575,7 @@ class GameData {
         return {
             won: success,
             success: coalition.includes(this.playerCountry) ? success : !success,
-            message,
+            message, region: target.id,
             detail: extra.filter(Boolean).join(' '),
             attacker, defender, coalition, joint, helpers: helpers.map(g => g.cc),
             playerIsAttacker: coalition.includes(this.playerCountry),
@@ -1557,6 +1593,8 @@ class GameData {
         if (this.countries[target.owner].capital === target.id) power *= 1 + RULES.CAPITAL_DEFENSE;
         power *= 0.7 + 0.3 * target.loyalty;
         power *= Council.peacekeeping(this, target);
+        power *= 1 + Generals.bonus(this, target.owner, target.id, 'defense');
+        power *= Seasons.defense(this, target);
         return power;
     }
 
@@ -1622,6 +1660,7 @@ class GameData {
             if (plan.resource) region.resources[plan.resource] += plan.gain;
             region.development[project.kind]++;
             if (this.isHuman(project.country)) {
+                this.film({ t: 'built', cc: project.country, to: region.id, kind: project.kind });
                 events.push({ for: project.country, message: `${region.name}: завершён проект «${plan.name}».` });
                 this.bumpStat(project.country, 'projects');
             }
@@ -1678,7 +1717,7 @@ class GameData {
             // заражённая после ядерного удара — тоже
             if (!this.revolts[region.id] && !Nuclear.fallout(this, region.id)) tax += this.taxBase(region) * country.taxRate * region.loyalty * (1 + INFRA.TAX * (region.development.infra || 0));
             social += this.taxBase(region) * policy.socialCost;
-            upkeep += this.armyUpkeep(region.army);
+            upkeep += this.armyUpkeep(region.army) * (1 - Generals.bonus(this, countryId, region.id, 'upkeep'));
         }
         for (const g of this.garrisonsOf(countryId)) upkeep += this.armyUpkeep(g.army);
         upkeep += Nuclear.upkeep(this, countryId);
@@ -1745,6 +1784,14 @@ class GameData {
     startGrand(id, countryId = this.playerCountry) { return Grand.start(this, countryId, id); }
     stopGrand(id, countryId = this.playerCountry) { return Grand.stop(this, countryId, id); }
 
+    hireGeneral(trait, regionId, countryId = this.playerCountry) { return Generals.hire(this, countryId, trait, regionId); }
+    assignGeneral(id, regionId, countryId = this.playerCountry) { return Generals.assign(this, countryId, id, regionId); }
+    dismissGeneral(id, countryId = this.playerCountry) { return Generals.dismiss(this, countryId, id); }
+    queueOp(regionId, kind, countryId = this.playerCountry) { return Ops.queue(this, countryId, regionId, kind); }
+    cancelOp(regionId, countryId = this.playerCountry) { return Ops.cancel(this, countryId, regionId); }
+    imposeEmbargo(target, countryId = this.playerCountry) { return Embargo.impose(this, countryId, target); }
+    liftEmbargo(target, countryId = this.playerCountry) { return Embargo.lift(this, countryId, target); }
+
     issueBonds(amount, countryId = this.playerCountry) { return Credit.issueBonds(this, countryId, amount); }
     takeImf(countryId = this.playerCountry) { return Credit.takeImf(this, countryId); }
 
@@ -1790,6 +1837,8 @@ class GameData {
         const straits = Shipping.settle(this, volume);
         Shipping.endTurn(this, events);
         Navy.endTurn(this, events);
+        Generals.endTurn(this);
+        Seasons.news(this, events);
 
         for (const country of Object.values(this.countries)) {
             if (!country.alive) continue;
@@ -2033,6 +2082,9 @@ class GameData {
             nuclear: Nuclear.serialize(this),
             credit: Credit.serialize(this),
             grand: Grand.serialize(this),
+            generals: Generals.serialize(this),
+            ops: Ops.serialize(this),
+            embargo: Embargo.serialize(this),
             shipping: Shipping.serialize(this),
             navy: Navy.serialize(this),
             chronicle: this.chronicle ? structuredClone(this.chronicle) : undefined,
@@ -2119,6 +2171,9 @@ class GameData {
         if (save.nuclear !== undefined && !Nuclear.valid(save.nuclear)) fail('ядерное оружие');
         if (save.credit !== undefined && !Credit.valid(save.credit)) fail('займы');
         if (save.grand !== undefined && !Grand.valid(save.grand)) fail('национальные проекты');
+        if (save.generals !== undefined && !Generals.valid(save.generals)) fail('генералы');
+        if (save.ops !== undefined && !Ops.valid(save.ops)) fail('спецоперации');
+        if (save.embargo !== undefined && !Embargo.valid(save.embargo)) fail('эмбарго');
         if (save.shipping !== undefined && !Shipping.valid(save.shipping)) fail('проливы');
         if (save.navy !== undefined && !Navy.valid(save.navy)) fail('флот');
         if (save.traits !== undefined && !World.valid(save.traits)) fail('характеры стран');
@@ -2261,6 +2316,9 @@ class GameData {
         if (save.nuclear) Nuclear.restore(data, save.nuclear); else Nuclear.init(data);
         if (save.credit) Credit.restore(data, save.credit); else Credit.init(data);
         if (save.grand) Grand.restore(data, save.grand); else Grand.init(data);
+        if (save.generals) Generals.restore(data, save.generals); else Generals.init(data);
+        if (save.ops) Ops.restore(data, save.ops); else Ops.init(data);
+        if (save.embargo) Embargo.restore(data, save.embargo); else Embargo.init(data);
         if (save.shipping) Shipping.restore(data, save.shipping); else Shipping.init(data);
         if (save.navy) Navy.restore(data, save.navy); else Navy.init(data);
         // хроника: у старых партий графики начинаются с момента загрузки
@@ -2363,6 +2421,11 @@ class GameData {
             for (const o of list) if (o) refund(o.country, type === 'recon' || type === 'recruitment' ? o.cost : o.transportCost, o.transportInfluence);
         }
         if (Array.isArray(game.operations)) game.operations = game.operations.map(o => ({ ...o, target: heir(o.target) }));
+        if (isObj(game.generals)) for (const list of Object.values(game.generals)) if (Array.isArray(list)) for (const g of list) if (isObj(g)) g.region = heir(g.region);
+        if (Array.isArray(game.ops)) {
+            for (const o of game.ops) if (o) refund(o.cc, o.cost, OPS_RULES.INFLUENCE);
+            game.ops = [];
+        }
         // решения со ссылками на области; сделки с областями — отбрасываем
         const decisions = list => (Array.isArray(list) ? list : []).filter(x => !(x && x.type === 'trade')).map(x => {
             if (x && x.type === 'rebels') return { ...x, region: heir(x.region) };
@@ -2383,7 +2446,7 @@ class GameData {
         if (!game || typeof game !== 'object' || !game.countries || typeof game.countries !== 'object') return game;
         const gone = new Set(Object.keys(game.countries).filter(cc => !CountriesDB[cc]));
         if (!gone.size) return game;
-        const dead = v => typeof v === 'string' && (gone.has(v) || v.split('|').some(p => gone.has(p)) || gone.has(v.split('-')[0]) && /^[A-Z]{2}-\d+$/.test(v));
+        const dead = v => typeof v === 'string' && (gone.has(v) || v.split(/[|>]/).some(p => gone.has(p)) || gone.has(v.split('-')[0]) && /^[A-Z]{2}-\d+$/.test(v));
         const refers = v => dead(v) || (Array.isArray(v) && dead(v[0]))
             || (!!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).some(dead));
         const walk = node => {
@@ -2512,5 +2575,7 @@ GameData.COMMANDS = {
     setTrade: 0, research: 0, startResearch: 0, cancelResearch: 0, setPolicy: 0, setTaxRate: 0,
     declareWar: 0, proposePeace: -1, diplomacyAction: -1, answerDecision: -1,
     nuclearBuild: 1, nuclearCancel: 0, nuclearStrike: 2,
-    claimMission: -1, skipMission: -1, transfer: -1, cedeRegion: -1, borrow: 1, repay: 1, issueBonds: 1, takeImf: 0, setStraitPolicy: 3, setStraitHostile: 2, setStraitRule: 3, buildShips: 4, cancelShips: 1, moveFleet: 3, cancelFleetMove: 2, seaRecon: 1, cancelSeaRecon: 1, startGrand: 1, stopGrand: 1, suppressRevolt: -1, appeaseRevolt: -1, proposeTrade: -1, giveTroops: 3, planOperation: -1,
+    claimMission: -1, skipMission: -1, transfer: -1, cedeRegion: -1, borrow: 1, repay: 1, issueBonds: 1, takeImf: 0, setStraitPolicy: 3, setStraitHostile: 2, setStraitRule: 3, buildShips: 4, cancelShips: 1, moveFleet: 3, cancelFleetMove: 2, seaRecon: 1, cancelSeaRecon: 1, startGrand: 1, stopGrand: 1,
+    hireGeneral: 2, assignGeneral: 2, dismissGeneral: 1, queueOp: 2, cancelOp: 1, imposeEmbargo: 1, liftEmbargo: 1,
+     suppressRevolt: -1, appeaseRevolt: -1, proposeTrade: -1, giveTroops: 3, planOperation: -1,
 };

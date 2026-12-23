@@ -351,7 +351,7 @@ class GameLoop {
         if (d.gameOver) { this.ui.showGameOver(d); return; }
         // Keep pending decisions in state until the answer is committed.
         const next = d.decisions[0];
-        if (!next) { this.revealChanges(); return; }
+        if (!next) { this.revealChanges(); if (this.onDecisionsDone) this.onDecisionsDone(); return; }
         const from = d.countries[next.from];
         const finish = accept => {
             const result = d.act('answerDecision', accept);
@@ -359,6 +359,7 @@ class GameLoop {
             else if (accept && result.ok && !result.stale) {
                 const what = { peace: 'мир', deal: 'торговый договор', pact: 'пакт о ненападении', alliance: 'оборонительный союз' }[next.type];
                 this.ui.toast(`${from.name}: ${next.type === 'peace' ? 'мир заключён' : `подписан ${what}`}`);
+                if (what) document.dispatchEvent(new CustomEvent('herald', { detail: { kind: next.type, a: d.playerCountry, b: next.from } }));
             }
             if (this.map) this.map.refreshColors();
             this.updateTopBarUI();
@@ -493,7 +494,8 @@ class GameLoop {
         // на телефоне колонка узкая: «22 янв» вместо «22 Января»
         const month = window.innerWidth <= 768 ? GameLoop.MONTHS_SHORT[date.getMonth()] : this.monthNames[date.getMonth()];
         document.getElementById('glob-date').textContent = `${date.getDate()} ${month}`;
-        document.getElementById('glob-year').textContent = date.getFullYear();
+        const home = this.data.regions[player.capital];
+        document.getElementById('glob-year').textContent = `${SEASONS.NAMES[Seasons.of(this.data, home ? home.ly : 0)][0]} ${date.getFullYear()}`;
 
         const ready = Missions.readyCount(this.data);
         const missionBadge = document.getElementById('campaign-count');
@@ -510,6 +512,9 @@ class GameLoop {
         // дипломатия живёт во «Власти»: там же — сколько идёт войн
         const grand = Grand.peek(this.data, player.id);
         document.getElementById('gov-grand-note').textContent = grand && grand.now.length ? ` · идёт: ${grand.now.map(p => GRAND[p.id].icon).join(' ')}` : '';
+        const generals = Generals.list(this.data, player.id).length;
+        document.getElementById('gov-general-note').textContent = ` · ${generals}/${GENERALS.MAX}`;
+        document.dispatchEvent(new CustomEvent('stateShown'));
         const note = document.getElementById('gov-war-note');
         if (note) note.textContent = wars ? ` · ⚔️ войн: ${wars}` : '';
     }

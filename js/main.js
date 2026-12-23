@@ -25,7 +25,16 @@ class GameCore {
             this.cancelTargeting();
             this.panelRegion = null;
             this.panelSea = null;
+            this.setPanelReturn(null);
         });
+        this.loop.onDecisionsDone = () => {
+            const id = this.goLater;
+            this.goLater = null;
+            if (id) this.nav.go('region', id);
+        };
+        document.addEventListener('herald', e => this.herald(e.detail.kind, e.detail.a, e.detail.b, e.detail.joined));
+        this.ui.onReopen = id => this.openWindow(id);
+        document.getElementById('panel-back').addEventListener('click', () => this.panelBack());
         document.addEventListener('zoomLevelChanged', e => {
             this.ui.updateZoomMode(e.detail.isRegional);
             this.ui.flashZoomIndicator();
@@ -47,6 +56,7 @@ class GameCore {
         this.initGovernment();
         this.initTopButtons();
         this.initMapControls();
+        this.nav = new Nav(this);
 
         // На телефоне вкладку могут выгрузить в любой момент — сохраняемся при сворачивании.
         document.addEventListener('visibilitychange', () => {
@@ -145,11 +155,14 @@ class GameCore {
             return;
         }
         if (action === 'open-country') {
+            const from = document.getElementById('diplo-modal').classList.contains('active') ? 'diplo-modal' : null;
             this.ui.hideModal('diplo-modal');
-            this.map.focusCountry(cc);
-            this.showCountry(cc);
+            if (from) this.setPanelReturn(from);
+            this.nav.go('country', cc);
             return;
         }
+        if (action === 'goto-region') { this.goFromWindow(btn.dataset.region); return; }
+        if (action === 'open-generals') { this.ui.hideModal('gov-modal'); this.ui.showGenerals(d); return; }
         if (action === 'mission-go') { this.goToMission(d.missions[+btn.dataset.index]); return; }
         if (action === 'ping') {
             if (!this.net) return;
@@ -173,6 +186,25 @@ class GameCore {
             return;
         }
         if (d.gameOver) return;
+        if (action.startsWith('general-')) { this.generalAction(action, btn); return; }
+        if (action === 'op') {
+            const id = btn.dataset.region, kind = btn.dataset.key, result = d.act('queueOp', id, kind);
+            if (!result.ok) { this.ui.toast(result.reason); return; }
+            this.afterOrder(`${OPS[kind].icon} ${OPS[kind].name}: в плане хода`);
+            this.fx(fx => fx.pop(id, OPS[kind].icon));
+            this.loop.updateTopBarUI();
+            this.showRegion(id);
+            return;
+        }
+        if (action === 'embargo' || action === 'lift-embargo') {
+            const result = d.act(action === 'embargo' ? 'imposeEmbargo' : 'liftEmbargo', cc);
+            if (!result.ok) { this.ui.toast(result.reason); return; }
+            const name = d.countries[cc].name, joined = result.joined || [];
+            if (action !== 'embargo' || joined.length || !Replay.enabled()) this.ui.toast(action === 'embargo' ? `Эмбарго: ${name}${joined.length ? `. Присоединились: ${joined.map(x => d.countries[x].name).join(', ')}` : ''}` : `${name}: эмбарго снято`);
+            if (action === 'embargo') this.herald('embargo', player, cc);
+            this.afterStateChange();
+            return;
+        }
         if (action.startsWith('rg-')) { this.regionsAction(action, btn); return; }
         if (['invest', 'cancel-project', 'integrate'].includes(action)) {
             const id = btn.dataset.region;
@@ -180,6 +212,7 @@ class GameCore {
                 : action === 'integrate' ? d.act('integrateTerritory', id)
                 : { ok: d.act('cancelProject', id) };
             if (!result.ok) { this.ui.toast(result.reason || 'Проект недоступен'); return; }
+            if (action === 'invest') this.fx(fx => fx.pop(id, '🏗️'));
             this.ui.toast(action === 'invest' ? 'Строительство начато' : action === 'integrate' ? 'Территория интегрирована' : 'Средства возвращены');
             this.showRegion(id);
             this.loop.updateTopBarUI();
@@ -449,13 +482,14 @@ class GameCore {
             if (!result.ok) { this.ui.toast(result.reason); return; }
             this.ui.haptic(40);
             const joined = result.joined || [];
-            this.ui.toast(`Вы объявили войну: ${d.countries[cc].name}${joined.length ? `. Её союзники вступили в войну: ${joined.map(x => d.countries[x].name).join(', ')}` : ''}`);
+            if (!Replay.enabled()) this.ui.toast(`Вы объявили войну: ${d.countries[cc].name}${joined.length ? `. Её союзники вступили в войну: ${joined.map(x => d.countries[x].name).join(', ')}` : ''}`);
+            this.herald('war', player, cc, joined);
             this.afterStateChange();
         } else if (btn.dataset.action === 'peace') {
             const result = d.act('proposePeace', cc);
             if (!result.ok) { this.ui.toast(result.reason); return; }
             if (result.pending) this.ui.toast(`${d.countries[cc].name}: предложение мира отправлено, ответ — после хода`);
-            else if (result.accepted) this.ui.toast(`${d.countries[cc].name}: мир заключён`);
+            else if (result.accepted) { if (!Replay.enabled()) this.ui.toast(`${d.countries[cc].name}: мир заключён`); this.herald('peace', player, cc); }
             else this.ui.toast(`${d.countries[cc].name}: мир отвергнут — там считают, что побеждают`);
             this.afterStateChange();
         } else if (btn.dataset.action === 'spy') {
@@ -466,6 +500,7 @@ class GameCore {
             }
             btn.disabled = true;
             btn.textContent = 'Разведка в плане';
+            this.fx(fx => fx.pop(region.id, '🕵️'));
             this.ui.updateOrdersPanel(d);
             this.loop.updateTopBarUI();
             SaveGame.save(d);
@@ -521,6 +556,8 @@ class GameCore {
         else if (result.pending) this.ui.toast(`${name}: предложение отправлено, ответ — после хода`);
         else this.ui.toast(result.accepted ? `${name}: подписан ${names[action]}` : `${name}: отказ — ${result.reason.toLowerCase()}`);
         this.ui.haptic(20);
+        if (action === 'gift') this.fx(fx => fx.send(d.countries[d.playerCountry].capital, d.countries[cc].capital, '🎁', d.playerCountry));
+        if (names[action] && result.accepted) this.herald(action, d.playerCountry, cc);
         this.afterStateChange();
     }
 
@@ -556,8 +593,8 @@ class GameCore {
         const d = this.data, id = btn.dataset.region;
         if (action === 'rg-go') {
             this.ui.hideModal('regions-modal');
-            this.map.showRegion(id);
-            this.showRegion(id);
+            this.setPanelReturn('regions-modal');
+            this.nav.go('region', id);
             return;
         }
         let text = null;
@@ -831,7 +868,7 @@ class GameCore {
     onNewWorld(report) {
         this.cancelTargeting();
         this.ui.closePanel();
-        for (const id of ['diplo-modal', 'campaign-modal', 'gov-modal', 'finance-modal', 'straits-modal', 'grand-modal', 'fleet-modal', 'science-modal', 'decision-modal', 'trade-modal', 'regions-modal']) this.ui.hideModal(id);
+        for (const id of ['diplo-modal', 'campaign-modal', 'gov-modal', 'finance-modal', 'straits-modal', 'grand-modal', 'fleet-modal', 'science-modal', 'decision-modal', 'trade-modal', 'regions-modal', 'generals-modal', 'search-modal']) this.ui.hideModal(id);
         this.loop.failed = false;
         this.loop.awaitingSummary = false;
         this.loop.stopReplay();
@@ -856,6 +893,7 @@ class GameCore {
 
     // После войны или мира обновляем всё, что от этого зависит.
     afterStateChange() {
+        if (document.getElementById('generals-modal').classList.contains('active')) this.ui.showGenerals(this.data);
         this.map.refreshColors();
         this.loop.updateTopBarUI();
         if (document.getElementById('diplo-modal').classList.contains('active')) this.ui.showDiplomacy(this.data);
@@ -867,6 +905,14 @@ class GameCore {
 
     cancelOrder(btn) {
         const index = parseInt(btn.dataset.orderIndex, 10), type = btn.dataset.type;
+        if (type === 'op') {
+            if (!this.data.act('cancelOp', btn.dataset.region).ok) return;
+            this.ui.updateOrdersPanel(this.data);
+            this.loop.updateTopBarUI();
+            SaveGame.save(this.data);
+            if (this.panelRegion) this.showRegion(this.panelRegion);
+            return;
+        }
         if (type === 'naval' || type === 'searecon') {
             const result = type === 'naval' ? this.data.act('cancelFleetMove', btn.dataset.from, btn.dataset.to) : this.data.act('cancelSeaRecon', btn.dataset.zone);
             if (result && result.ok) this.afterFleetChange();
@@ -883,6 +929,71 @@ class GameCore {
         if (this.panelRegion) this.showRegion(this.panelRegion);
     }
 
+    // --- переходы между окнами и картой ----------------------------------------
+    openWindow(id) {
+        const d = this.data;
+        const open = {
+            'gov-modal': () => this.openGovernment(), 'finance-modal': () => this.openFinance(), 'diplo-modal': () => this.openDiplomacy(),
+            'campaign-modal': () => this.ui.showCampaign(d), 'fleet-modal': () => this.ui.showFleet(d), 'regions-modal': () => { this.ui.closePanel(); this.ui.showRegions(d); },
+            'science-modal': () => this.ui.showScience(d), 'grand-modal': () => this.ui.showGrand(d), 'straits-modal': () => this.ui.showStraits(d),
+            'generals-modal': () => this.ui.showGenerals(d), 'history-modal': () => this.ui.showHistory(d.history), 'stats-modal': () => this.ui.showStats(d),
+        }[id];
+        if (open) open();
+    }
+
+    // Карточку открыли из окна — в её шапке кнопка обратно.
+    setPanelReturn(id) {
+        this.panelReturn = id;
+        const btn = document.getElementById('panel-back');
+        btn.hidden = !id;
+        if (id) btn.textContent = `‹ ${UIManager.WINDOWS[id]}`;
+    }
+
+    panelBack() {
+        const id = this.panelReturn;
+        this.ui.closePanel();
+        if (id) this.openWindow(id);
+    }
+
+    // «На карте» из окна или отчёта: окно закрываем, к нему можно вернуться.
+    goFromWindow(regionId) {
+        const from = document.querySelector('.modal.active')?.id;
+        if (from === 'summary-modal') this.ui.closeSummary();
+        else if (from) this.ui.hideModal(from);
+        // после отчёта могло открыться решение — сначала оно, потом карта
+        if (document.querySelector('.modal.active')) { this.goLater = regionId; return; }
+        if (from && UIManager.WINDOWS[from]) this.setPanelReturn(from);
+        this.nav.go('region', regionId);
+    }
+
+    // Живая реакция карты на приказ. Выключен показ хода — без неё.
+    fx(draw) {
+        if (Replay.enabled() && !this.loop.replay) draw(new Replay(this.map, this.data));
+    }
+
+    herald(kind, a, b, joined = []) {
+        if (!Replay.enabled()) return;
+        Herald.show(this.data, kind, a, b, { note: Herald.note(this.data, { t: kind, by: a, was: b, joined }) });
+        this.fx(fx => fx.bond(kind, a, b, 1500));
+    }
+
+    generalAction(action, btn) {
+        const d = this.data, id = btn.dataset.region, gid = +btn.dataset.id;
+        const run = () => {
+            const result = action === 'general-hire' ? d.act('hireGeneral', btn.dataset.key, id)
+                : action === 'general-move' ? d.act('assignGeneral', gid, id) : d.act('dismissGeneral', gid);
+            if (!result.ok) { this.ui.toast(result.reason); return; }
+            if (action !== 'general-dismiss') this.fx(fx => fx.pop(id, '🎖️'));
+            this.ui.toast(action === 'general-hire' ? `🎖️ Генерал «${result.general.name}» принял командование: ${d.regions[id].name}`
+                : action === 'general-move' ? `🎖️ Генерал прибыл: ${d.regions[id].name}` : 'Генерал уволен');
+            this.map.drawArmyMarkers();
+            this.afterStateChange();
+        };
+        if (action !== 'general-dismiss') { run(); return; }
+        const g = Generals.find(d, d.playerCountry, gid);
+        if (g && confirm(`Уволить генерала «${g.name}»? Деньги и опыт не вернутся.`)) run();
+    }
+
     // --- карточки ------------------------------------------------------------
     showRegion(regionId) {
         const region = this.data.getRegion(regionId);
@@ -893,6 +1004,7 @@ class GameCore {
         this.map.selectRegion(regionId);
         this.ui.showRegionInfo(region, this.data.getCountry(region.owner), this.data);
         this.updateActionButtons(regionId);
+        document.getElementById('panel-pager').hidden = region.owner !== this.data.playerCountry || this.data.regionsByCountry[region.owner].length < 2;
         this.map.ensureVisible(region.lx, region.ly);
     }
 
@@ -905,6 +1017,7 @@ class GameCore {
         this.panelCountry = null;
         this.panelSea = zone;
         this.map.selectSea(zone);
+        document.getElementById('panel-pager').hidden = true;
         this.ui.showSeaInfo(zone, this.data);
         this.map.ensureVisible(z.x, z.y);
     }
@@ -924,6 +1037,7 @@ class GameCore {
         this.panelRegion = null;
         this.panelCountry = countryId;
         this.map.selectCountry(countryId);
+        document.getElementById('panel-pager').hidden = true;
         this.ui.showCountryInfo(this.data.getCountry(countryId), this.data.getCountryStats(countryId), this.data);
     }
 
@@ -1151,6 +1265,7 @@ class GameCore {
         if (!result.ok) { this.ui.toast(result.reason); return; }
         this.ui.haptic(20);
         this.ui.toast(`⛴ Поход в «${Navy.zones()[zone].name}» — в плане хода`);
+        this.fx(fx => fx.sendSea(pick.from, zone, d.playerCountry));
         this.afterFleetChange();
     }
 
@@ -1199,6 +1314,8 @@ class GameCore {
             if (!ordered) { this.ui.toast('Ничего не выбрано'); return; }
             this.ui.haptic(20);
             this.ui.toast(`Заказано подразделений: ${ordered}. Прибудут в конце хода.`);
+            const at = this.panelRegion;
+            this.fx(fx => fx.pop(at, '🪖', `+${ordered}`));
             this.ui.updateOrdersPanel(this.data);
             this.loop.updateTopBarUI();
             this.showRegion(this.panelRegion);
@@ -1272,7 +1389,7 @@ class GameCore {
             SaveGame.save(this.data);
         });
         const replayBtn = document.getElementById('replay-btn');
-        const replayLabel = () => { replayBtn.textContent = `🎬 Показ хода на карте: ${Replay.wanted() ? 'включён' : 'выключен'}`; };
+        const replayLabel = () => { replayBtn.textContent = `🎬 Анимации и показ хода: ${Replay.wanted() ? 'включён' : 'выключен'}`; };
         replayBtn.addEventListener('click', () => { Replay.toggle(); replayLabel(); });
         replayLabel();
         document.getElementById('save-game-btn').addEventListener('click', () => {
@@ -1338,7 +1455,9 @@ class GameCore {
         document.getElementById('home-btn').addEventListener('click', () => this.map.centerOnPlayer(true));
     }
 
-    afterOrder(message) {
+    // move — { from, to, icon }: значок войск один раз пробегает по стрелке
+    afterOrder(message, move) {
+        if (move) this.fx(fx => fx.send(move.from, move.to, move.icon, this.data.playerCountry));
         this.ui.updateOrdersPanel(this.data);
         SaveGame.save(this.data);
         this.ui.haptic(20);
@@ -1372,6 +1491,7 @@ class GameCore {
                 const result = this.data.act('sendGarrison', state.fromId, regionId, state.forces);
                 if (!result.ok) { this.ui.toast(result.reason); return; }
                 this.ui.toast(`🛡️ Войска в помощь: ${this.data.regions[regionId].name} (${this.data.countries[this.data.regions[regionId].owner].name}). Вернуть — в карточке области`);
+                this.fx(fx => fx.send(state.fromId, regionId, '🛡', this.data.playerCountry));
                 this.map.drawArmyMarkers();
                 this.loop.updateTopBarUI();
                 SaveGame.save(this.data);
@@ -1390,7 +1510,7 @@ class GameCore {
                         const result = this.data.act(isMove ? 'queueMovement' : 'queueAttack', state.fromId, regionId, state.forces);
                         if (!result.ok) { this.ui.toast(result.reason); return; }
                         this.loop.updateTopBarUI();
-                        this.afterOrder('Экспедиция запланирована');
+                        this.afterOrder('Экспедиция запланирована', { from: state.fromId, to: regionId, icon: '✈️' });
                     }, onDecline: () => {},
                 });
                 return;
@@ -1398,7 +1518,7 @@ class GameCore {
             if (isMove) {
                 const result = this.data.act('queueMovement', state.fromId, regionId, state.forces);
                 if (!result.ok) { this.ui.toast(result.reason); return; }
-                this.afterOrder('Марш запланирован');
+                this.afterOrder('Марш запланирован', { from: state.fromId, to: regionId, icon: '➤' });
                 return;
             }
             // Перед атакой оцениваем шансы по той же формуле, что и бой:
@@ -1407,7 +1527,8 @@ class GameCore {
             const queue = () => {
                 const result = this.data.act(landing ? 'queueLanding' : 'queueAttack', state.fromId, regionId, state.forces);
                 if (!result.ok) { this.ui.toast(result.reason); return; }
-                this.afterOrder(`${landing ? 'Десант запланирован' : 'Наступление запланировано'} · шансы ${odds.label}${odds.flank ? ` · удар с ${odds.directions} направлений +${Math.round(odds.flank * 100)}%` : ''}`);
+                this.afterOrder(`${landing ? 'Десант запланирован' : 'Наступление запланировано'} · шансы ${odds.label}${odds.flank ? ` · удар с ${odds.directions} направлений +${Math.round(odds.flank * 100)}%` : ''}`,
+                    { from: state.fromId, to: regionId, icon: landing ? '⛴' : '⚔' });
             };
             if (odds.ratio >= 0.9) { queue(); return; }
             const target = this.data.getRegion(regionId);
@@ -1426,6 +1547,7 @@ class GameCore {
 
         const region = this.data.getRegion(regionId);
         if (!region) return;
+        this.setPanelReturn(null);      // выбрали на карте — возвращаться некуда
         if (this.map.isRegionalZoom) this.showRegion(regionId);
         else this.showCountry(region.owner);
     }

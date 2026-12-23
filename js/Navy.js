@@ -454,6 +454,7 @@ class Navy {
             if (--o.left > 0) continue;
             d.shipyard.splice(d.shipyard.indexOf(o), 1);
             Navy.add(d, o.zone, o.cc, { [o.type]: o.n });
+            if (d.isHuman(o.cc)) d.film({ t: 'launch', cc: o.cc, zone: o.zone, icon: SHIPS[o.type].icon });
             if (d.isHuman(o.cc)) logs.push({ for: o.cc, success: true, message: `⚓ Верфь ${region.name}: спущено на воду ${o.n} × ${SHIPS[o.type].icon} ${SHIPS[o.type].name} — ${zname(o.zone)}.` });
         }
 
@@ -616,6 +617,18 @@ class Navy {
                 if (step && step !== f.zone && zones[f.zone]) Navy.move(d, c.id, f.zone, step, ships);
             }
         }
+    }
+
+    // Страны, чей берег в пределах десанта от наших портов.
+    static overseas(d, cc) {
+        const seas = new Set();
+        for (const r of d.getCountryRegions(cc)) {
+            if (!(r.development.port > 0)) continue;
+            for (const z of Navy.seasOf(r.id)) if (!seas.has(z)) { seas.add(z); for (const s of Navy.reachable(d, cc, z, NAVY.LANDING_RANGE)) seas.add(s); }
+        }
+        const out = new Set();
+        for (const z of seas) for (const id of Navy.shore(z)) { const r = d.regions[id]; if (r && r.owner !== cc && d.countries[r.owner].playable) out.add(r.owner); }
+        return [...out];
     }
 
     // Где ИИ собирает десант: своя область у моря, где стоят его корабли и
