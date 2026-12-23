@@ -81,7 +81,7 @@ class Ops {
         for (const o of d.ops) {
             const region = d.regions[o.region], op = OPS[o.kind], victim = region.owner;
             if (victim === o.cc || !d.countries[o.cc].alive) continue;
-            const say = (cc, success, message) => { if (d.isHuman(cc)) logs.push({ for: cc, success, message }); };
+            const say = (cc, success, message) => { if (d.isHuman(cc)) logs.push({ for: cc, success, message, region: o.region }); };
             const done = Math.random() * 100 <= o.prob ? Ops.apply(d, o, region) : null;
             d.film({ t: 'op', to: o.region, by: o.cc, was: victim, ok: !!done, icon: op.icon });
             if (done) {
@@ -92,7 +92,7 @@ class Ops {
             Diplomacy.changeRelation(d, o.cc, victim, OPS_RULES.CAUGHT_RELATION);
             const c = d.countries[o.cc];
             c.influence = Math.max(0, c.influence - OPS_RULES.CAUGHT_INFLUENCE);
-            say(o.cc, false, `${op.icon} ${op.name} (${region.name}): провал, агентов поймали. Отношения с ${d.countries[victim].name} ${OPS_RULES.CAUGHT_RELATION}, влияние −${OPS_RULES.CAUGHT_INFLUENCE}.`);
+            say(o.cc, false, `${op.icon} ${op.name} (${region.name}): провал, агентов поймали. ${d.countries[victim].name}: отношения −${-OPS_RULES.CAUGHT_RELATION}, влияние −${OPS_RULES.CAUGHT_INFLUENCE}.`);
             say(victim, true, `🕶️ Контрразведка: в ${region.name} пойманы агенты — ${d.countries[o.cc].name} готовила: ${op.name.toLowerCase()}.`);
         }
         d.ops = [];

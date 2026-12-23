@@ -3,8 +3,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 function engine(){
  const values=new Map();let seed=123456;const math=Object.create(Math);math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};const context=vm.createContext({console,Date,Math:math,structuredClone,localStorage:{setItem:(k,v)=>values.set(k,v),getItem:k=>values.get(k)||null,removeItem:k=>values.delete(k),key:i=>[...values.keys()][i]??null,get length(){return values.size;}}});
- for(const file of ['data/CountriesDB','data/RegionsDB','data/NeighborsDB','data/CitiesDB','data/SeasDB','UnitsDB','Tech','Economy','Diplomacy','Missions','Score','Events','Unrest','Trade','Council','Nuclear','World','Credit','Grand','Generals','Ops','Seasons','Embargo','Shipping','Navy','GameData','AI','Finance','GameLoop'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../js',file+'.js'),'utf8'),context);
- return Object.assign(vm.runInContext('({Generals,GENERALS,GENERAL_TRAITS,Ops,OPS,OPS_RULES,Seasons,SEASONS,Embargo,EMBARGO,SeasDB,Grand,GRAND,GRAND_RULES,Credit,BOND,IMF,Shipping,SHIPPING,STRAITS,Navy,NAVY,SHIPS,GameData,AI,SaveGame,GameLoop,RegionsDB,UnitsDB,DEVELOPMENT,POLICIES,Economy,RESOURCES,ECONOMY,Tech,TECH_TREE,MODERNIZATION,Diplomacy,DIPLOMACY,Missions,MISSION_KINDS,MISSION_RULES,Score,GOALS,Events,EVENTS,DEBT,CYCLES,INFRA,Unrest,REVOLT,Trade,Council,COUNCIL,RULES,Nuclear,NUCLEAR,World,WORLD,TRAITS})',context),{localStorage:context.localStorage});
+ for(const file of ['data/CountriesDB','data/RegionsDB','data/NeighborsDB','data/CitiesDB','data/SeasDB','UnitsDB','Tech','Economy','Diplomacy','Missions','Score','Events','Unrest','Trade','Council','Nuclear','World','Credit','Grand','Generals','Ops','Seasons','Embargo','Shipping','Navy','GameData','AI','Finance','GameLoop','Herald','Nav'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../js',file+'.js'),'utf8'),context);
+ return Object.assign(vm.runInContext('({Herald,Nav,Generals,GENERALS,GENERAL_TRAITS,Ops,OPS,OPS_RULES,Seasons,SEASONS,Embargo,EMBARGO,SeasDB,Grand,GRAND,GRAND_RULES,Credit,BOND,IMF,Shipping,SHIPPING,STRAITS,Navy,NAVY,SHIPS,GameData,AI,SaveGame,GameLoop,RegionsDB,UnitsDB,DEVELOPMENT,POLICIES,Economy,RESOURCES,ECONOMY,Tech,TECH_TREE,MODERNIZATION,Diplomacy,DIPLOMACY,Missions,MISSION_KINDS,MISSION_RULES,Score,GOALS,Events,EVENTS,DEBT,CYCLES,INFRA,Unrest,REVOLT,Trade,Council,COUNCIL,RULES,Nuclear,NUCLEAR,World,WORLD,TRAITS})',context),{localStorage:context.localStorage});
 }
 test('casualties are invariant under splitting an attack into orders',()=>{
  const {GameData}=engine();const fight=split=>{const d=new GameData('UA',{scenario:'war2024'});for(const id of ['UA-2','RU-62']){d.regions[id].army=d.emptyArmy();d.regions[id].army.infantry=10;}
@@ -2002,4 +2002,16 @@ test('war, peace and treaty scenes reach the other side but not the one who gave
  assert.ok(!kinds('UA').includes('war'));assert.ok(kinds('PL').includes('war'));
  d.makePeace('UA','PL');assert.ok(kinds('UA').includes('peace'));
  d.scenes=[];d.startWar('IN','PK');assert.ok(kinds('UA').includes('war'));
+});
+test('search index lists own places first and every entry leads somewhere real',()=>{
+ const {GameData,Nav}=engine(),d=new GameData('UA');
+ const nav=Object.create(Nav.prototype);nav.game={data:d};const rows=nav.buildIndex();
+ for(const r of rows){if(r.go==='region')assert.ok(d.regions[r.id],r.name);if(r.go==='country')assert.ok(d.countries[r.id],r.name);}
+ const close=name=>rows.find(r=>r.name===name).close;assert.ok(close('Харьков')<close('Харбин'));
+ assert.equal(Nav.norm(' Ёлка '),'елка');
+});
+test('every war, peace and treaty scene has a herald to show',()=>{
+ const {GameData,Herald}=engine(),d=new GameData('UA');
+ for(const kind of ['war','peace','embargo','alliance','pact','deal'])assert.ok(Herald.KINDS[kind].ms>0,kind);
+ assert.match(Herald.note(d,{t:'war',by:'IN',was:'PK',joined:['UA']}),/Пакистан: Украина/);
 });

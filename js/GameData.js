@@ -1340,7 +1340,8 @@ class GameData {
             const result = this.resolveBattle(orders);
             if (!result) continue;
             this.film({ t: 'battle', to, from: [...new Set(orders.filter(o => result.coalition.includes(o.country)).map(o => o.from))],
-                by: result.attacker, was: result.defender, coalition: result.coalition, helpers: result.helpers, won: result.won });
+                by: result.attacker, was: result.defender, coalition: result.coalition, helpers: result.helpers, won: result.won,
+                wet: orders.filter(o => o.landing).map(o => o.from) });
             const viewers = [...result.coalition, result.defender, ...(result.helpers || [])].filter((cc, i, all) => this.isHuman(cc) && all.indexOf(cc) === i);
             // каждому участнику — своя запись: победа с его стороны
             for (const cc of viewers) {
@@ -1574,7 +1575,7 @@ class GameData {
         return {
             won: success,
             success: coalition.includes(this.playerCountry) ? success : !success,
-            message,
+            message, region: target.id,
             detail: extra.filter(Boolean).join(' '),
             attacker, defender, coalition, joint, helpers: helpers.map(g => g.cc),
             playerIsAttacker: coalition.includes(this.playerCountry),
