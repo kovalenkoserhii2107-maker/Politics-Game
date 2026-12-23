@@ -173,7 +173,7 @@ class Economy {
     // проливы, морская блокада.
     static reach(data, cc) {
         return (data.enemiesOf(cc).length ? ECONOMY.WAR_TRADE : 1) * (Council.sanctioned(data, cc) ? COUNCIL.SANCTION_TRADE : 1)
-            * Shipping.access(data, cc) * Navy.tradeFactor(data, cc);
+            * Shipping.access(data, cc) * Navy.tradeFactor(data, cc) * Embargo.reach(data, cc);
     }
 
     // Торговые договоры и порты: продаём дороже, покупаем дешевле.

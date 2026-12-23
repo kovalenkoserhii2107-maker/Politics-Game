@@ -121,6 +121,7 @@ class Unrest {
         const sponsor = Unrest.pickSponsor(d, regionId);
         d.revolts[regionId] = { owner: region.owner, left: REVOLT.TURNS, age: 0, sponsor, accepted: false };
         region.unrest = 1;
+        d.film({ t: 'revolt', cc: region.owner, to: regionId });
         const owner = d.countries[region.owner];
         const helper = sponsor ? ` Мятежники просят помощи: ${d.countries[sponsor].name}.` : '';
         if (d.isHuman(region.owner)) events.push({ type: 'revolt', for: region.owner, message: `🔥 Восстание в области ${region.name}! Она не платит налоги и через ${REVOLT.TURNS} хода отделится.${helper}` });

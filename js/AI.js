@@ -25,6 +25,8 @@ const AI_RULES = {
     ALLY_HELP_EVERY: 2,         // союзнику, на которого напали, войска — раз в столько ходов
     ALLY_HELP_SHARE: 0.35,      // доля войск приграничной области, уходящая союзнику
     ALLY_HELP_CAP: 0.3,         // за границей — не больше такой доли своей силы
+    OVERSEAS_NAVY: 40,          // война через море: флот не слабее этого
+    OVERSEAS_CHANCE: 0.4,       // и охота до неё меньше, чем до соседа
     EXPEDITION_WEEKS: 1,        // дальний союзник тратит на экспедицию до недели налогов
 };
 
@@ -44,6 +46,8 @@ class AI {
         const d = this.data;
         Shipping.planAI(d);
         Navy.planAI(d, this);
+        Embargo.planAI(d);
+        Ops.planAI(d);
         // соседи людей готовятся к обороне; страны людей ИИ не трогает
         const playerNeighbours = new Set(d.humans.flatMap(cc => d.neighbourCountries(cc)));
         for (const country of Object.values(d.countries)) {
@@ -268,6 +272,7 @@ class AI {
             return;
         }
 
+        Generals.planAI(d, country, front);
         this.recruit(country, front, enemySet, AI_RULES.SPEND_SHARE);
         this.reinforce(country, own, front);
         if (d.turn >= this.rule('FIRST_ATTACK_TURN')) this.attack(country, front, enemySet);
@@ -504,7 +509,10 @@ class AI {
             // на игрока смотрят вместе с его союзниками
             const playerPower = Math.max(1, d.calculateMilitaryPower(player)
                 + Diplomacy.allies(d, player).reduce((sum, cc) => sum + d.calculateMilitaryPower(cc), 0));
-            for (const cc of d.neighbourCountries(player)) {
+            // через море нападают реже — и только с флотом сильнее нашего
+            const near = d.neighbourCountries(player);
+            const overseas = new Set(Navy.overseas(d, player).filter(cc => !near.includes(cc) && Navy.totalPower(d, cc) > Math.max(AI_RULES.OVERSEAS_NAVY, Navy.totalPower(d, player) * 1.3)));
+            for (const cc of [...near, ...overseas]) {
                 const country = d.countries[cc];
                 if (!country || !country.alive || !country.playable || d.isHuman(cc)) continue;
                 if (d.isAtWar(cc, player) || d.truceLeft(cc, player) || d.enemiesOf(cc).length) continue;
@@ -517,7 +525,7 @@ class AI {
                 if (!fear) continue;
                 // хорошие отношения удерживают от войны, плохие — подталкивают
                 const mood = Math.max(0, 1 - Diplomacy.relation(d, cc, player) / 100);
-                if (Math.random() > this.rule('WAR_ON_PLAYER_CHANCE') * ratio * mood * fear * trait.war) continue;
+                if (Math.random() > this.rule('WAR_ON_PLAYER_CHANCE') * ratio * mood * fear * trait.war * (overseas.has(cc) ? AI_RULES.OVERSEAS_CHANCE : 1)) continue;
                 if (!d.declareWar(cc, player).ok) continue;
                 events.push({ type: 'war', for: player, by: cc, target: player, message: `⚔️ ${country.name} объявила вам войну!` });
                 break;
@@ -638,7 +646,9 @@ class AI {
             if (power < 200 || d.regionsByCountry[country.id].length < 2) continue;
             const trait = World.trait(d, country.id);
             if (Council.sanctioned(d, country.id)) continue;   // под санкциями новых войн не начинают
-            for (const cc of d.neighbourCountries(country.id)) {
+            const near = d.neighbourCountries(country.id), fleet = Navy.totalPower(d, country.id);
+            const overseas = fleet < AI_RULES.OVERSEAS_NAVY ? [] : Navy.overseas(d, country.id).filter(cc => !near.includes(cc) && fleet > Navy.totalPower(d, cc) * 1.3);
+            for (const cc of [...near, ...overseas]) {
                 if (d.isHuman(cc)) continue;
                 const other = d.countries[cc];
                 if (!other.alive || !other.playable || d.truceLeft(country.id, cc)) continue;
@@ -654,7 +664,7 @@ class AI {
                     || (other.capital && d.regions[other.capital] && d.regions[other.capital].owner !== cc);
                 const vulture = !!trait.vulture && weak;
                 if (trait.vulture && !weak && !grudge) continue;           // оппортунист ждёт случая
-                const w = trait.war * Math.min(3, Math.max(0.3, 1 - rel / 40)) * (vulture ? 3 : weak ? 1.5 : 1);
+                const w = trait.war * Math.min(3, Math.max(0.3, 1 - rel / 40)) * (vulture ? 3 : weak ? 1.5 : 1) * (near.includes(cc) ? 1 : AI_RULES.OVERSEAS_CHANCE);
                 candidates.push({ attacker: country.id, target: cc, w, vulture, grudge });
                 total += w;
             }

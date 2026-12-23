@@ -3,8 +3,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 function engine(){
  const values=new Map();let seed=123456;const math=Object.create(Math);math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};const context=vm.createContext({console,Date,Math:math,structuredClone,localStorage:{setItem:(k,v)=>values.set(k,v),getItem:k=>values.get(k)||null,removeItem:k=>values.delete(k),key:i=>[...values.keys()][i]??null,get length(){return values.size;}}});
- for(const file of ['data/CountriesDB','data/RegionsDB','data/NeighborsDB','data/CitiesDB','data/SeasDB','UnitsDB','Tech','Economy','Diplomacy','Missions','Score','Events','Unrest','Trade','Council','Nuclear','World','Credit','Grand','Shipping','Navy','GameData','AI','Finance','GameLoop'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../js',file+'.js'),'utf8'),context);
- return Object.assign(vm.runInContext('({SeasDB,Grand,GRAND,GRAND_RULES,Credit,BOND,IMF,Shipping,SHIPPING,STRAITS,Navy,NAVY,SHIPS,GameData,AI,SaveGame,GameLoop,RegionsDB,UnitsDB,DEVELOPMENT,POLICIES,Economy,RESOURCES,ECONOMY,Tech,TECH_TREE,MODERNIZATION,Diplomacy,DIPLOMACY,Missions,MISSION_KINDS,MISSION_RULES,Score,GOALS,Events,EVENTS,DEBT,CYCLES,INFRA,Unrest,REVOLT,Trade,Council,COUNCIL,RULES,Nuclear,NUCLEAR,World,WORLD,TRAITS})',context),{localStorage:context.localStorage});
+ for(const file of ['data/CountriesDB','data/RegionsDB','data/NeighborsDB','data/CitiesDB','data/SeasDB','UnitsDB','Tech','Economy','Diplomacy','Missions','Score','Events','Unrest','Trade','Council','Nuclear','World','Credit','Grand','Generals','Ops','Seasons','Embargo','Shipping','Navy','GameData','AI','Finance','GameLoop'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../js',file+'.js'),'utf8'),context);
+ return Object.assign(vm.runInContext('({Generals,GENERALS,GENERAL_TRAITS,Ops,OPS,OPS_RULES,Seasons,SEASONS,Embargo,EMBARGO,SeasDB,Grand,GRAND,GRAND_RULES,Credit,BOND,IMF,Shipping,SHIPPING,STRAITS,Navy,NAVY,SHIPS,GameData,AI,SaveGame,GameLoop,RegionsDB,UnitsDB,DEVELOPMENT,POLICIES,Economy,RESOURCES,ECONOMY,Tech,TECH_TREE,MODERNIZATION,Diplomacy,DIPLOMACY,Missions,MISSION_KINDS,MISSION_RULES,Score,GOALS,Events,EVENTS,DEBT,CYCLES,INFRA,Unrest,REVOLT,Trade,Council,COUNCIL,RULES,Nuclear,NUCLEAR,World,WORLD,TRAITS})',context),{localStorage:context.localStorage});
 }
 test('casualties are invariant under splitting an attack into orders',()=>{
  const {GameData}=engine();const fight=split=>{const d=new GameData('UA',{scenario:'war2024'});for(const id of ['UA-2','RU-62']){d.regions[id].army=d.emptyArmy();d.regions[id].army.infantry=10;}
@@ -1951,4 +1951,55 @@ test('navy stage 3: nuclear submarines cross two seas, carriers see further, a m
     assert.equal(full, NUCLEAR.KINDS.atom.influence);
     Navy.add(e, Navy.seasOf(coast.id)[0], 'GB', { ssbn: 1 });
     assert.equal(Nuclear.price(e, 'GB', coast.id, 'atom'), full / 2);
+});
+test('generals: hire, bonus to strike, promotion, capture, reload',()=>{
+ const {GameData,Generals,GENERALS}=engine(),d=new GameData('UA',{scenario:'war2024'});const c=d.countries.UA;c.influence=100;c.money=1e9;
+ const from='UA-2',to=d.getValidAttackTargets(from).find(id=>d.regions[id].owner==='RU')||'RU-62';
+ d.regions[from].army=d.emptyArmy();d.regions[from].army.tanks=400;d.regions[to].army=d.emptyArmy();d.regions[to].army.infantry=5;
+ const plain=d.strikeEstimate(to,{tanks:300},from).attack;const money=c.money;
+ const hired=d.act('hireGeneral','assault',from);assert.equal(hired.ok,true);assert.ok(c.money<money);assert.equal(c.influence,100-GENERALS.INFLUENCE);
+ assert.ok(Math.abs(d.strikeEstimate(to,{tanks:300},from).attack/plain-1.12)<1e-9);
+ assert.equal(d.act('hireGeneral','assault','RU-1').ok,false);assert.equal(d.act('hireGeneral','nope',from).ok,false);
+ // войска без генерала разбавляют бонус
+ assert.ok(Math.abs(Generals.share(d,'UA',[{from,forces:{tanks:50}},{from:'UA-1',forces:{tanks:50}}],'attack')-0.06)<1e-9);
+ d.queueAttack(from,to,{tanks:300});hired.general.xp=1;d.processOrders();
+ assert.equal(d.regions[to].owner,'UA');assert.equal(hired.general.region,to);assert.equal(Generals.rank(hired.general),2);
+ const back=GameData.restore(JSON.parse(JSON.stringify(d.serialize())));assert.equal(JSON.stringify(back.generals),JSON.stringify(d.generals));
+ // окружённая область: генерал в плену
+ assert.equal(Generals.afterBattle(d,{target:to,defender:'UA',attacker:'RU',won:true,sources:[],retreat:null}).length,1);assert.equal(Generals.list(d,'UA').length,0);
+});
+test('special operations: paid once, resolve at turn end, failure hurts relations, cancel refunds',()=>{
+ const {GameData,Diplomacy,OPS_RULES}=engine(),d=new GameData('UA');const c=d.countries.UA;c.money=1e9;c.influence=50;
+ const target=d.getCountryRegions('PL')[0];target.development.industry=2;const goods=target.resources.industry;
+ assert.equal(d.act('queueOp',target.id,'bribe').ok,false);assert.equal(d.act('queueOp','UA-1','sabotage').ok,false);
+ assert.equal(d.act('queueOp',target.id,'sabotage').ok,true);assert.ok(c.money<1e9);assert.equal(d.act('queueOp',target.id,'protest').ok,false);
+ assert.equal(d.act('cancelOp',target.id).ok,true);assert.equal(c.money,1e9);assert.equal(c.influence,50);
+ d.act('queueOp',target.id,'sabotage');d.ops[0].prob=100;d.processOrders();
+ assert.equal(target.development.industry,1);assert.ok(target.resources.industry<goods);assert.equal(d.ops.length,0);
+ const rel=Diplomacy.relation(d,'UA','PL');d.act('queueOp',target.id,'protest');d.ops[0].prob=-1;d.processOrders();
+ assert.equal(Diplomacy.relation(d,'UA','PL'),rel+OPS_RULES.CAUGHT_RELATION);
+ d.act('queueOp',target.id,'protest');assert.equal(GameData.restore(JSON.parse(JSON.stringify(d.serialize()))).ops.length,1);
+});
+test('embargo cuts trade by economic weight, breaks the deal and blocks treaties until lifted',()=>{
+ const {GameData,Embargo,EMBARGO,Economy,Diplomacy}=engine(),d=new GameData('US');d.countries.US.influence=100;
+ Diplomacy.sign(d,'US','GE','deal');const before=Economy.reach(d,'GE'),mine=Economy.reach(d,'US');
+ assert.equal(d.act('imposeEmbargo','GE').ok,true);assert.equal(Diplomacy.hasDeal(d,'US','GE'),false);
+ assert.ok(Economy.reach(d,'GE')<before*0.9);assert.ok(Economy.reach(d,'GE')>=before*(1-EMBARGO.MAX)-1e-9);assert.ok(Economy.reach(d,'US')>mine*0.99);
+ assert.equal(Diplomacy.willAccept(d,'GE','US','deal').likely,false);assert.equal(d.act('imposeEmbargo','GE').ok,false);
+ const back=GameData.restore(JSON.parse(JSON.stringify(d.serialize())));assert.equal(Embargo.has(back,'US','GE'),true);
+ assert.equal(d.act('liftEmbargo','GE').ok,true);assert.equal(Economy.reach(d,'GE'),before);
+});
+test('winter helps defenders only in cold lands, seasons flip in the south',()=>{
+ const {GameData,Seasons,SEASONS}=engine(),d=new GameData('UA');d.currentDate=new Date(2024,0,10);
+ const north=d.regions[d.countries.RU.capital],warm=d.regions[d.countries.EG.capital];
+ assert.equal(Seasons.defense(d,north),SEASONS.WINTER_DEFENSE);assert.equal(Seasons.defense(d,warm),1);
+ const cold=d.defensePower(north,{});d.currentDate=new Date(2024,6,10);assert.ok(Math.abs(cold/d.defensePower(north,{})-SEASONS.WINTER_DEFENSE)<1e-9);
+ assert.equal(Seasons.of(d,100),2);assert.equal(Seasons.of(d,480),0);
+});
+test('war, peace and treaty scenes reach the other side but not the one who gave the order',()=>{
+ const {GameData}=engine(),d=new GameData('UA',{humans:['PL']});d.countries.UA.influence=100;const owners=Object.fromEntries(Object.values(d.regions).map(r=>[r.id,r.owner]));
+ d.act('declareWar','UA','PL');const kinds=cc=>d.scenesFor(cc,owners).map(s=>s.t);
+ assert.ok(!kinds('UA').includes('war'));assert.ok(kinds('PL').includes('war'));
+ d.makePeace('UA','PL');assert.ok(kinds('UA').includes('peace'));
+ d.scenes=[];d.startWar('IN','PK');assert.ok(kinds('UA').includes('war'));
 });
