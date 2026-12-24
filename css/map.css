@@ -180,7 +180,10 @@
 .d-mark.airport circle { fill: rgba(10, 11, 13, 0.85); stroke: #ffcf6b; stroke-width: 1.2; }
 .d-mark.airport text { font-size: 9px; text-anchor: middle; dominant-baseline: central; fill: #ffcf6b; }
 .d-mark.crowded, .town-label.crowded { display: none; }
-.town-label { font-size: calc(var(--sw) * 10); font-weight: 500; }
+/* посёлок стоит внутри .badge-inner: там единица — уже экранный пиксель */
+.city-label.town-label { font-size: 10px; font-weight: 500; stroke-width: 2.6px; }
+.city-label.town-label.right { transform: translateX(5px); }
+.city-label.town-label.left { transform: translateX(-5px); }
 @media (prefers-reduced-motion: reduce) {
     .terrain, .d-mark { animation: none; }
 }

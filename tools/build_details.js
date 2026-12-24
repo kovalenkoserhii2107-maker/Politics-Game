@@ -532,7 +532,11 @@ async function main() {
     const shape = {};
     for (const list of Object.values(byCc)) for (const r of list) {
         let a = 0, mx = 0, my = 0, xx = 0, yy = 0, xy = 0;
-        for (const ring of r.rings) for (let i = 0; i < ring.length - 1; i++) {
+        // заморские острова (Реюньон в составе Марселя) форму страны не задают
+        const boxes = r.rings.map(ring => { let b = [1e9, 1e9, -1e9, -1e9]; for (const [x, y] of ring) b = [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)]; return b; });
+        const main = boxes.reduce((m, b) => (b[2] - b[0]) * (b[3] - b[1]) > (m[2] - m[0]) * (m[3] - m[1]) ? b : m);
+        const near = r.rings.filter((_, i) => Math.max(boxes[i][0] - main[2], main[0] - boxes[i][2], boxes[i][1] - main[3], main[1] - boxes[i][3]) < 8);
+        for (const ring of near) for (let i = 0; i < ring.length - 1; i++) {
             const [x0, y0] = [ring[i][0] - r.x, ring[i][1] - r.y], [x1, y1] = [ring[i + 1][0] - r.x, ring[i + 1][1] - r.y], c = x0 * y1 - x1 * y0;
             a += c / 2; mx += (x0 + x1) * c / 6; my += (y0 + y1) * c / 6;
             xx += (x0 * x0 + x0 * x1 + x1 * x1) * c / 12; yy += (y0 * y0 + y0 * y1 + y1 * y1) * c / 12;

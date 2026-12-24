@@ -834,11 +834,12 @@ class MapEngine {
             if (this.pointers.size === 1) {
                 // Щипок закончился, один палец остался — продолжаем тянуть с
                 // его текущего места, без рывка.
-                this.coastZoom(this.pinch);
+                const pinch = this.pinch;
                 this.pinch = null;
                 const [rest] = this.pointers.values();
                 this.startDrag(rest.x, rest.y);
                 this.wasDragging = true;
+                this.coastZoom(pinch);
                 return;
             }
             if (this.pointers.size > 0) return;
@@ -943,13 +944,14 @@ class MapEngine {
         const log = pinch && pinch.log;
         if (!log || log.length < 2) return;
         const a = log[0], b = log[log.length - 1], dt = b.t - a.t;
-        if (dt < 15 || performance.now() - b.t > 60) return;
+        if (dt < 15 || performance.now() - b.t > 90) return;
         let v = Math.max(-0.006, Math.min(0.006, Math.log(b.s / a.s) / dt));    // доля масштаба в мс
         if (Math.abs(v) < 0.0008) return;
         const pivot = { x: b.x, y: b.y }, anchor = this.clientToMap(b.x, b.y);
         let prev = performance.now();
         const step = now => {
-            if (this.pinch || (this.wasDragging && this.isDragging && this.samples && this.samples.length > 3)) return;
+            // оставшийся палец повёл карту — слушаемся его
+            if (this.pinch || (this.isDragging && this.samples.length > 3)) return;
             const elapsed = Math.min(now - prev, 40);
             prev = now;
             this.placeCamera(this.scale * Math.exp(v * elapsed), anchor, pivot);
@@ -1034,7 +1036,7 @@ class MapEngine {
             // нескольких крупных областей не получает подпись меньше заслуженной
             const width = Math.max(maxX - minX, 4);
             const height = Math.max(maxY - minY, 4);
-            // Размер подписи по размеру страны, но не больше 40 экранных
+            // Размер подписи по размеру страны, но не больше 30 экранных
             // пикселей: иначе у России или Казахстана на телефоне на весь
             // экран растягивается одна буква.
             let fit = (width * 1.05) / Math.max(name.length * MapEngine.CAPS, 1);
@@ -1046,8 +1048,9 @@ class MapEngine {
             const lean = this.axisOf(component);
             let angle = 0;
             if (lean) {
-                const along = Math.min((lean.length * 0.8) / (name.length * MapEngine.CAPS), lean.width * 0.62);
-                if (along > fit * 1.15) { ({ x, y, angle } = lean); fit = along; }
+                const along = Math.min((lean.length * 0.8) / (name.length * MapEngine.CAPS), lean.width * 0.42);
+                // узкая страна (Норвегия): поперёк подпись легла бы на соседа
+                if (along > fit * 1.15 || lean.ratio > 7) { ({ x, y, angle } = lean); fit = along; }
             }
             const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
             text.setAttribute('x', x.toFixed(2));
@@ -1069,7 +1072,7 @@ class MapEngine {
     axisOf(regions) {
         if (typeof ShapesDB === 'undefined') return null;
         let sum = 0, cx = 0, cy = 0;
-        const list = regions.map(r => ShapesDB[r.id]).filter(Boolean);
+        const list = this.mainland(regions).map(id => ShapesDB[id]).filter(Boolean);
         for (const [a, x, y] of list) { sum += a; cx += a * x; cy += a * y; }
         if (!sum) return null;
         cx /= sum; cy /= sum;
@@ -1082,8 +1085,22 @@ class MapEngine {
         const ratio = (mean + diff) / Math.max(1e-6, mean - diff);
         const angle = Math.atan2(2 * xy, xx - yy) / 2 * 180 / Math.PI;
         // почти круглую страну не наклоняем, а почти стоймя подписываем только узкую (Чили)
-        if (ratio < 2.6 || Math.abs(angle) < 12 || (Math.abs(angle) > 66 && ratio < 9)) return null;
-        return { x: cx, y: cy, angle, length: Math.sqrt(12 * (mean + diff)), width: Math.sqrt(12 * Math.max(0, mean - diff)) };
+        if (ratio < 2.6 || Math.abs(angle) < 12 || (Math.abs(angle) > 66 && ratio < 5)) return null;
+        return { x: cx, y: cy, angle, ratio, length: Math.sqrt(12 * (mean + diff)), width: Math.sqrt(12 * Math.max(0, mean - diff)) };
+    }
+
+    // Самый большой кусок без далёких островов: Норвегия — без Шпицбергена.
+    mainland(regions) {
+        const left = new Set(regions.map(r => r.id)), area = ids => ids.reduce((s, id) => s + (ShapesDB[id] ? ShapesDB[id][0] : 0), 0);
+        const gap = (a, b) => Math.max(a.bx - b.bx - b.bw, b.bx - a.bx - a.bw, a.by - b.by - b.bh, b.by - a.by - a.bh);
+        let best = [];
+        while (left.size) {
+            const part = [left.values().next().value];
+            left.delete(part[0]);
+            for (const id of part) for (const other of left) if (gap(RegionsDB[id], RegionsDB[other]) < 6) { left.delete(other); part.push(other); }
+            if (area(part) > area(best)) best = part;
+        }
+        return best;
     }
 
     screenArea(id) {
@@ -1225,7 +1242,13 @@ class MapEngine {
     // следующего приближения. Считается, когда камера остановилась.
     scheduleDeclutter() {
         clearTimeout(this.declutterTimer);
-        this.declutterTimer = setTimeout(() => { if (this.detail && !this.animating) this.detail.update(); this.declutter(); }, 90);
+        const timer = this.declutterTimer = setTimeout(() => {
+            const settle = () => { if (this.detail && !this.animating) this.detail.update(); this.declutter(); };
+            if (document.hidden) { settle(); return; }
+            // на слабом телефоне 90 мс — это один кадр: если в следующем карта
+            // поехала дальше, таймер уже другой, и работа подождёт остановки
+            requestAnimationFrame(() => setTimeout(() => { if (timer === this.declutterTimer) settle(); }, 0));
+        }, 90);
     }
 
     declutter() {
@@ -1330,6 +1353,7 @@ class MapEngine {
         if (regional) for (const b of this.badges) if (b.kind === 'unknown') mark(b, b.w, 16);
         const extra = this.detail && regional ? this.detail.towns : [];
         const roomy = k >= 18;
+        if (!roomy) for (const t of extra) if (t.label) t.label.classList.add('crowded');
         const shownCities = [...this.cityItems.filter(c => c.cull.vis && (lod === 2 || (lod === 1 && c.tier === 1) || (extra.length && roomy && c.inShown === this.detail.shown))),
             ...extra.filter(t => t.kind === 'town' && roomy)];
         for (const c of shownCities) {

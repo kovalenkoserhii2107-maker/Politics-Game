@@ -231,7 +231,7 @@ class MapDetail {
             if (near(x, y, name)) continue;
             const mark = this.mark('town', x, y, g, '<circle r="2.2"/>');
             const label = document.createElementNS(ns, 'text');
-            label.setAttribute('class', 'city-label town-label right');
+            label.setAttribute('class', 'city-label town-label right crowded');
             label.textContent = name;
             mark.parentNode.appendChild(label);
             this.towns.push({ kind: 'town', cull: { vis: true, el: mark.parentNode }, label, mark, x, y, text: name, tier: 3, size: 10, priority: population });
