@@ -24,6 +24,7 @@ const G = require('./lib/geo');
 const source = require('./lib/source');
 const T = require('./lib/translit');
 const { buildSeas } = require('./lib/seas');
+const { buildBorders, relPath } = require('./lib/borders');
 const allCities = require('all-the-cities');
 
 const OUT_DIR = path.join(__dirname, '..', 'js', 'data');
@@ -577,7 +578,7 @@ function main() {
     const started = Date.now();
     console.log('Загружаем Natural Earth 1:50m…');
     const countries = source.load();
-    reassignCrimea(countries);
+    source.reassignCrimea(countries);
     dropIslandStates(countries);
 
     console.log('Индексируем города…');
@@ -677,28 +678,6 @@ function dropIslandStates(countries) {
     const kept = countries.filter(keep);
     countries.splice(0, countries.length, ...kept);
     console.log(`  вне карты: ${dropped.length} — ${dropped.map(c => c.cc).join(' ')}`);
-}
-
-// Natural Earth относит Крым к России; исходная карта игры — к Украине.
-// Сохраняем прежнее состояние игрового мира.
-function reassignCrimea(countries) {
-    const ru = countries.find(c => c.cc === 'RU');
-    const ua = countries.find(c => c.cc === 'UA');
-    if (!ru || !ua) return;
-    const box = [[
-        [G.lonToX(32.0), G.latToY(46.25)], [G.lonToX(36.60), G.latToY(46.25)],
-        [G.lonToX(36.60), G.latToY(44.30)], [G.lonToX(32.0), G.latToY(44.30)],
-        [G.lonToX(32.0), G.latToY(46.25)],
-    ]];
-    let crimea;
-    try { crimea = pc.intersection(ru.mp, [box]); } catch (e) { return; }
-    if (!crimea.length) return;
-    const moved = G.areaKm2(crimea);
-    ru.mp = pc.difference(ru.mp, [box]);
-    ua.mp = pc.union(ua.mp, crimea);
-    ru.drawnAreaKm2 = G.areaKm2(ru.mp);
-    ua.drawnAreaKm2 = G.areaKm2(ua.mp);
-    console.log(`  Крым (${Math.round(moved)} км²) отнесён к Украине, как на исходной карте.`);
 }
 
 function nameRegions(countries, perCountry, cityIndex) {
@@ -925,66 +904,6 @@ function buildNeighbors(regions, perCountry) {
         out[r.id] = [...links[i]].map(j => regions[j].id).sort();
     });
     return out;
-}
-
-// Общие участки границы соседних областей: по ним игра рисует линию между
-// государствами — там, где у соседних областей разные владельцы. Иначе на
-// общем плане страны разделяет только разница цветов, и граница сливается.
-const BORDER_EPS = 0.15;    // px: вершина ближе к контуру соседа — на общей границе
-const BORDER_CELL = 0.5;
-
-function buildBorders(regions) {
-    const grid = new Map();
-    const cellKey = (x, y) => `${Math.floor(x / BORDER_CELL)},${Math.floor(y / BORDER_CELL)}`;
-    regions.forEach((r, i) => {
-        for (const poly of r.mp) for (const ring of poly) {
-            for (let k = 0; k < ring.length - 1; k++) {
-                const [ax, ay] = ring[k], [bx, by] = ring[k + 1];
-                const x1 = Math.floor((Math.min(ax, bx) - BORDER_EPS) / BORDER_CELL), x2 = Math.floor((Math.max(ax, bx) + BORDER_EPS) / BORDER_CELL);
-                const y1 = Math.floor((Math.min(ay, by) - BORDER_EPS) / BORDER_CELL), y2 = Math.floor((Math.max(ay, by) + BORDER_EPS) / BORDER_CELL);
-                for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) {
-                    const key = `${x},${y}`;
-                    let bucket = grid.get(key);
-                    if (!bucket) grid.set(key, bucket = []);
-                    bucket.push([ax, ay, bx, by, i]);
-                }
-            }
-        }
-    });
-    const eps2 = BORDER_EPS * BORDER_EPS;
-    const near = (i, [x, y]) => {
-        const out = new Set();
-        for (const [ax, ay, bx, by, j] of grid.get(cellKey(x, y)) || []) {
-            if (j > i && !out.has(j) && G.segDist2(x, y, ax, ay, bx, by) < eps2) out.add(j);
-        }
-        return out;
-    };
-
-    const borders = [];
-    regions.forEach((r, i) => {
-        for (const poly of r.mp) for (const ring of poly) {
-            const n = ring.length - 1;
-            const sets = [];
-            const all = new Set();
-            for (let k = 0; k < n; k++) { sets.push(near(i, ring[k])); for (const j of sets[k]) all.add(j); }
-            for (const j of all) {
-                // участки подряд идущих вершин рядом с соседом j; кольцо замкнуто
-                const on = sets.map(s => s.has(j));
-                if (on.every(Boolean)) { borders.push([r.id, regions[j].id, ring.slice()]); continue; }
-                const start = on.findIndex(v => !v);
-                let run = [];
-                for (let s = 1; s <= n; s++) {
-                    const k = (start + s) % n;
-                    if (on[k]) run.push(ring[k]);
-                    if (!on[k] || s === n) {
-                        if (run.length >= 2) borders.push([r.id, regions[j].id, run]);
-                        run = [];
-                    }
-                }
-            }
-        }
-    });
-    return borders;
 }
 
 function seaPoints(region, step = 0.25) {
@@ -1327,20 +1246,8 @@ function writeSeas(regions) {
 // Линии границ: [область, соседняя, путь] — путь в относительных
 // координатах (короче абсолютных почти вдвое).
 function writeBorders(borders) {
-    const rel = pts => {
-        let d = `M${pts[0][0].toFixed(2)},${pts[0][1].toFixed(2)}l`;
-        let px = Math.round(pts[0][0] * 100), py = Math.round(pts[0][1] * 100);
-        const steps = [];
-        for (let k = 1; k < pts.length; k++) {
-            const x = Math.round(pts[k][0] * 100), y = Math.round(pts[k][1] * 100);
-            if (x === px && y === py) continue;
-            steps.push(`${((x - px) / 100)},${((y - py) / 100)}`.replace(/(^|,)(-?)0\./g, '$1$2.'));
-            px = x; py = y;
-        }
-        return steps.length ? d + steps.join(' ').replace(/ -/g, '-') : null;
-    };
     // участок короче сотой доли пикселя (все точки совпали) рисовать нечем
-    const rows = borders.map(([a, b, pts]) => [a, b, rel(pts)]).filter(r => r[2]).map(([a, b, d]) => `['${a}','${b}','${d}']`);
+    const rows = borders.map(([a, b, pts]) => [a, b, relPath(pts)]).filter(r => r[2]).map(([a, b, d]) => `['${a}','${b}','${d}']`);
     fs.writeFileSync(path.join(OUT_DIR, 'BordersDB.js'),
         HEADER + 'const BordersDB = [\n' + rows.join(',\n') + '\n];\n\n'
         + 'if (typeof module !== \'undefined\' && module.exports) module.exports = { BordersDB };\n');

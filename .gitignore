@@ -5,3 +5,4 @@ node_modules/
 # скриншоты и выгрузки проверочных скриптов — не в репозиторий
 /*.png
 /export-*.json
+tools/.cache/

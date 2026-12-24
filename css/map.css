@@ -77,7 +77,7 @@
 #world-map.global-view .city-group,
 #world-map.lod-0 .city-group:not(.capital),
 #world-map.lod-0 .city-group text { display: none; }
-#world-map.lod-1 .city-group.tier-2 { display: none; }
+#world-map.lod-1 .city-group.tier-2:not(.focused) { display: none; }
 #world-map.lod-1 .country-label,
 #world-map.lod-2 .country-label { display: none; }
 /* Значки войск привязаны к уровню взаимодействия, а не к подписям. */
@@ -86,11 +86,12 @@
 /* Государственные границы поверх заливки: линия между областями разных хозяев */
 #layer-borders path {
     display: none; fill: none; pointer-events: none;
-    stroke: rgba(8, 9, 11, 0.78); stroke-width: calc(var(--sw) * 1.4);
+    stroke: rgba(8, 9, 11, 0.82); stroke-width: calc(var(--sw) * 1.4);
     stroke-linejoin: round; stroke-linecap: round;
 }
 #layer-borders path.on { display: inline; }
-#world-map.regional-view #layer-borders path { stroke-width: calc(var(--sw) * 2); }
+#world-map.regional-view #layer-borders path { stroke-width: calc(var(--sw) * 2.2); }
+#world-map.detailed #layer-borders path { stroke-width: calc(var(--sw) * 3); stroke: rgba(8, 9, 11, 0.9); }
 
 /* проливы: значок постоянного размера, нажимается */
 #layer-straits { pointer-events: none; }
@@ -132,3 +133,68 @@
 .port-mark.blockaded circle { stroke: var(--accent); stroke-width: 2; }
 .port-mark text { font-size: 9px; text-anchor: middle; dominant-baseline: central; fill: var(--text); pointer-events: none; }
 #world-map.global-view #layer-ports { display: none; }
+
+/* --- города: чем больше, тем заметнее --- */
+.city-group.big .city-marker { r: calc(var(--sw) * 3.2); }
+.city-group.big .city-label { font-size: calc(var(--sw) * 12); font-weight: 700; fill: #fff; }
+.city-group.mid .city-marker { r: calc(var(--sw) * 2.6); }
+.city-group.small .city-marker { r: calc(var(--sw) * 2); }
+.city-group.small .city-label { font-size: calc(var(--sw) * 10); font-weight: 500; }
+
+/* проступают подробности; подписи при смене ступени — слоем (MapEngine.applyDetail) */
+@keyframes label-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* --- вода издалека --- */
+#layer-water, #layer-terrain, #layer-detail { pointer-events: none; }
+.w-lake { fill: #0e1219; stroke: rgba(127, 178, 255, 0.35); stroke-width: calc(var(--sw) * 0.7); }
+.w-river { fill: none; stroke: rgba(150, 200, 255, 0.4); stroke-width: calc(var(--sw) * 0.9); stroke-linecap: round; stroke-linejoin: round; }
+#world-map.global-view .w-river, #world-map.detailed #layer-water { display: none; }
+
+/* --- вблизи: реки, озёра, застройка, трассы видимых областей --- */
+.t-urban { fill: rgba(255, 255, 255, 0.16); stroke: none; }
+.t-river { fill: none; stroke: rgba(150, 200, 255, 0.55); stroke-width: calc(var(--sw) * 1.1); stroke-linecap: round; stroke-linejoin: round; }
+.t-lake { fill: #0e1219; stroke: rgba(127, 178, 255, 0.45); stroke-width: calc(var(--sw) * 0.8); }
+.t-road { fill: none; stroke: rgba(255, 236, 196, 0.3); stroke-width: calc(var(--sw) * 1); stroke-linejoin: round; }
+.terrain { animation: label-in 0.45s ease-out; }
+
+/* --- выбранная область --- */
+.region-detail { transition: opacity 0.24s; }
+.region-detail.leaving { opacity: 0; }
+#world-map.global-view #layer-detail { display: none; }
+.region-detail path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.region-detail .d-urban { fill: rgba(255, 244, 214, 0.42); stroke: rgba(255, 244, 214, 0.85); stroke-width: calc(var(--sw) * 0.8); }
+.region-detail .d-river { stroke: #8cc8ff; stroke-width: calc(var(--sw) * 1.6); }
+.region-detail .d-lake { fill: #0e1a2b; stroke: #8cc8ff; stroke-width: calc(var(--sw) * 0.9); }
+.region-detail .d-rail { stroke: rgba(12, 14, 18, 0.75); stroke-width: calc(var(--sw) * 1.1); }
+.region-detail .d-rail.ties { stroke-width: calc(var(--sw) * 3.6); stroke-linecap: butt; stroke-dasharray: calc(var(--sw) * 1) calc(var(--sw) * 7); }
+.region-detail .d-road { stroke: #f3f0e8; stroke-width: calc(var(--sw) * 1.2); }
+.region-detail .d-road.casing { stroke: rgba(10, 11, 13, 0.55); stroke-width: calc(var(--sw) * 2.8); }
+.region-detail .d-main { stroke: #ffcf6b; stroke-width: calc(var(--sw) * 2.3); }
+.region-detail .d-main.casing { stroke: rgba(60, 34, 0, 0.8); stroke-width: calc(var(--sw) * 4.2); }
+.region-detail .d-outline { stroke: #fff; stroke-width: calc(var(--sw) * 4); stroke-dasharray: 1; animation: outline-run 1s ease-in-out forwards; }
+.region-detail .d-wave { fill: none; stroke: #fff; stroke-width: calc(var(--sw) * 2); }
+@keyframes outline-run { 0% { stroke-dashoffset: 1; } 75% { stroke-dashoffset: 0; opacity: 0.9; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+.d-mark { animation: mark-in 0.4s cubic-bezier(0.3, 1.6, 0.5, 1) backwards; }
+@keyframes mark-in { from { opacity: 0; transform: scale(0); } to { opacity: 1; transform: none; } }
+.d-mark.town circle { fill: #f3f0e8; stroke: rgba(10, 11, 13, 0.8); stroke-width: 1; }
+.d-mark.airport circle { fill: rgba(10, 11, 13, 0.85); stroke: #ffcf6b; stroke-width: 1.2; }
+.d-mark.airport text { font-size: 9px; text-anchor: middle; dominant-baseline: central; fill: #ffcf6b; }
+.d-mark.crowded, .town-label.crowded { display: none; }
+/* посёлок стоит внутри .badge-inner: там единица — уже экранный пиксель */
+.city-label.town-label { font-size: 10px; font-weight: 500; stroke-width: 2.6px; }
+.city-label.town-label.right { transform: translateX(5px); }
+.city-label.town-label.left { transform: translateX(-5px); }
+@media (prefers-reduced-motion: reduce) {
+    .terrain, .d-mark { animation: none; }
+}
+
+/* область на экране небольшая — линии тоньше, чтобы не слипались */
+#world-map.sparse .t-road { display: none; }
+#world-map.dense .region-detail .d-main { stroke-width: calc(var(--sw) * 1.6); }
+#world-map.dense .region-detail .d-main.casing { stroke-width: calc(var(--sw) * 2.8); }
+#world-map.dense .region-detail .d-road { stroke-width: calc(var(--sw) * 0.8); stroke: rgba(243, 240, 232, 0.8); }
+#world-map.dense .region-detail .d-road.casing { display: none; }
+#world-map.dense .region-detail .d-rail.ties { display: none; }
+#world-map.dense .region-detail .d-rail { stroke-width: calc(var(--sw) * 0.7); stroke: rgba(12, 14, 18, 0.55); }
+#world-map.dense .region-detail .d-river { stroke-width: calc(var(--sw) * 1.2); }
+#world-map.dense .region-detail .d-outline { stroke-width: calc(var(--sw) * 3); }

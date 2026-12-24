@@ -30,7 +30,7 @@ class MapEngine {
         this.countryLabelView = 30;  // шире этого — подписи стран
         this.cityLabelView = 13;     // уже этого — подписи городов
         this.interactiveView = 55;   // уже этого — клик выбирает область, а не страну
-        this.minView = 6;          // предел приближения
+        this.minView = 3.5;        // предел приближения (вблизи — подробный слой, MapDetail.js)
         this.maxView = 900;        // предел отдаления (мир ~833 единицы)
 
         this.paths = new Map();       // regionId -> <path>
@@ -51,6 +51,7 @@ class MapEngine {
         this.badges = [];
 
         this.buildLayers();
+        this.detail = typeof MapDetail === 'undefined' ? null : new MapDetail(this);
         this.initEvents();
         this.centerOnPlayer();
         this.refreshColors();
@@ -75,7 +76,8 @@ class MapEngine {
     get detailLevel() {
         const w = this.viewWidth;
         if (w > this.countryLabelView) return 0;
-        return w > this.cityLabelView ? 1 : 2;
+        // на широком экране город виден крупно и при большом обзоре
+        return w > this.cityLabelView && this.pxPerUnit < 40 ? 1 : 2;
     }
 
     // --- построение слоёв -------------------------------------------
@@ -90,6 +92,9 @@ class MapEngine {
         // море — под сушей: суша прячет стыки клеток у берега, видна только вода
         this.seaZoneLayer = g('layer-sea-zones');
         this.regionLayer = g('layer-regions');
+        this.waterLayer = g('layer-water');       // крупные реки и озёра
+        this.terrainLayer = g('layer-terrain');   // подробности видимых областей
+        this.detailLayer = g('layer-detail');     // выбранная область: дороги, застройка
         this.borderLayer = g('layer-borders');
         this.falloutLayer = g('layer-fallout');   // штриховка заражённых областей
         this.cityLayer = g('layer-cities');
@@ -128,9 +133,10 @@ class MapEngine {
             fragment.appendChild(path);
             this.paths.set(id, path);
             const info = RegionsDB[id];
-            this.cullRegions.push({ el: path, x: info.bx, y: info.by, w: info.bw, h: info.bh, vis: true });
+            this.cullRegions.push({ id, el: path, x: info.bx, y: info.by, w: info.bw, h: info.bh, vis: true });
         }
         this.regionLayer.appendChild(fragment);
+        this.drawWater();
 
         // Границы государств: общий участок соседних областей виден, когда
         // у них разные хозяева (refreshColors). Заливка стран без обводки
@@ -149,8 +155,22 @@ class MapEngine {
         }
     }
 
+    drawWater() {
+        this.cullWater = [];
+        if (typeof WaterDB === 'undefined') return;
+        for (const [kind, rows] of [['w-river', WaterDB.rivers], ['w-lake', WaterDB.lakes]]) for (const [x, y, w, h, d] of rows) {
+            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            path.setAttribute('class', kind);
+            path.setAttribute('d', d);
+            this.waterLayer.appendChild(path);
+            this.cullWater.push({ el: path, x, y, w, h, vis: true });
+        }
+    }
+
     // --- выделение ---------------------------------------------------
-    clearSelection() {
+    // keep — область, которую сейчас выделят снова: её подробности не закрываем
+    clearSelection(keep = null) {
+        if (this.detail && this.detail.shown !== keep) this.detail.hide();
         if (this.selectedSea) { this.seaZones.get(this.selectedSea)?.classList.remove('selected'); this.selectedSea = null; }
         for (const id of this.selection) {
             const path = this.paths.get(id);
@@ -160,10 +180,11 @@ class MapEngine {
     }
 
     selectRegion(regionId) {
-        this.clearSelection();
+        this.clearSelection(regionId);
         const path = this.paths.get(regionId);
         if (!path) return;
         path.classList.add('selected-region');
+        if (this.detail) this.detail.show(regionId);
         this.selection.add(regionId);
     }
 
@@ -195,6 +216,12 @@ class MapEngine {
     applyDetail() {
         const level = this.detailLevel;
         if (this.lastDetail === level) return;
+        // подписи новой ступени не выскакивают, а проступают: гасим слой целиком —
+        // отдельная анимация у тысяч надписей вдвое замедляла зум
+        if (this.lastDetail !== undefined && MapDetail.animated()) {
+            const layers = level === 0 ? [this.labelLayer] : this.lastDetail === 0 ? [this.regionLabelLayer, this.cityLayer] : [];
+            for (const layer of layers) if (layer.animate) layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' });
+        }
         this.lastDetail = level;
         this.svg.classList.remove('lod-0', 'lod-1', 'lod-2');
         this.svg.classList.add('lod-' + level);
@@ -233,6 +260,7 @@ class MapEngine {
             const on = this.data.getRegion(line.a).owner !== this.data.getRegion(line.b).owner;
             if (on !== line.on) { line.on = on; line.el.classList.toggle('on', on); }
         }
+        if (this.detail) this.detail.repaint();
         this.drawArmyMarkers();
     }
 
@@ -289,9 +317,56 @@ class MapEngine {
         const region = this.data.getRegion(id), bounds = RegionsDB[id];
         if (!region || !bounds) return;
         this.measure();
-        const width = Math.max(bounds.bw * 1.4, bounds.bh * 1.4 * this.rect.width / this.rect.height, this.minView);
-        const scale = this.clampScale(this.rect.width / (Math.min(width, this.interactiveView * 0.9) * this.baseScale));
-        this.flyTo({ x: region.lx, y: region.ly }, scale);
+        this.flyTo({ x: region.lx, y: region.ly }, this.regionScale(id), 520);
+    }
+
+    // Масштаб, при котором область занимает большую часть свободного места.
+    regionScale(id) {
+        const b = RegionsDB[id], safe = this.safeRect();
+        // архипелаги и Чукотка растянуты рамкой — берём размер по вписанному кругу
+        const w = Math.min(b.bw, b.lr * 9), h = Math.min(b.bh, b.lr * 9);
+        const k = Math.min((safe.right - safe.left) / (w * 1.25), (safe.bottom - safe.top) / (h * 1.2));
+        const floor = this.rect.width / (this.interactiveView * 0.9);
+        return this.clampScale(Math.max(k, floor) / this.baseScale);
+    }
+
+    // Выбрали область: если она на экране мелкая — подлетаем, а куда
+    // вернуться, запоминаем (leaveRegion). Крупную просто доводим до центра.
+    presentRegion(id) {
+        const region = this.data.getRegion(id);
+        this.measure();
+        const scale = this.regionScale(id);
+        if (this.scale > scale * 0.5) { this.ensureVisible(region.lx, region.ly); return; }
+        if (!this.before) this.before = this.view();
+        this.touched = false;
+        this.flyTo({ x: region.lx, y: region.ly }, scale, 620);
+    }
+
+    view() {
+        const k = this.pxPerUnit;
+        return { x: this.camX + this.rect.width / (2 * k), y: this.camY + this.rect.height / (2 * k), scale: this.scale };
+    }
+
+    // Карточку закрыли: если карту с тех пор не двигали — назад, к прежнему виду.
+    leaveRegion() {
+        const back = this.before;
+        this.before = null;
+        if (!back || this.touched) return;
+        this.animateTo({ x: back.x, y: back.y }, { x: this.rect.left + this.rect.width / 2, y: this.rect.top + this.rect.height / 2 }, back.scale, 520);
+    }
+
+    // Область и цели приказа — все на экране (далёкие, за океаном, не в счёт).
+    frameTargets(fromId, ids) {
+        this.measure();
+        const from = this.data.getRegion(fromId), at = RegionsDB;
+        const near = ids.filter(id => Math.hypot(at[id].lx - from.lx, at[id].ly - from.ly) < 45);
+        const list = [fromId, ...near].map(id => at[id]), size = r => Math.min(r.lr * 1.3, 12);
+        const x1 = Math.min(...list.map(r => r.lx - size(r))), x2 = Math.max(...list.map(r => r.lx + size(r)));
+        const y1 = Math.min(...list.map(r => r.ly - size(r))), y2 = Math.max(...list.map(r => r.ly + size(r)));
+        const safe = this.safeRect(), a = this.screenOf(x1, y1), b = this.screenOf(x2, y2);
+        if (a.x > safe.left && a.y > safe.top + 40 && b.x < safe.right && b.y < safe.bottom) return;
+        const k = Math.min((safe.right - safe.left) / ((x2 - x1) * 1.12), (safe.bottom - safe.top - 60) / ((y2 - y1) * 1.12));
+        this.flyTo({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 }, this.clampScale(Math.max(Math.min(k / this.baseScale, this.scale), this.rect.width / (this.interactiveView * 0.95 * this.baseScale))), 480);
     }
 
     // Несколько морей на экране: откуда идёт эскадра и куда может дойти.
@@ -373,7 +448,11 @@ class MapEngine {
         const safe = this.safeRect();
         const pivot = { x: (safe.left + safe.right) / 2, y: (safe.top + safe.bottom) / 2 };
         const anchor = this.clientToMap(pivot.x, pivot.y);
-        this.animateTo(anchor, pivot, this.clampScale(this.scale * factor));
+        // нажали несколько раз подряд — шаги складываются, а не теряются
+        const from = this.animating && this.zoomGoal ? this.zoomGoal : this.scale;
+        this.touched = true;
+        this.animateTo(anchor, pivot, this.clampScale(from * factor), 320);
+        this.zoomGoal = this.clampScale(from * factor);
     }
 
     clampScale(scale) {
@@ -386,20 +465,34 @@ class MapEngine {
     // масштаб меняется геометрически — так движение выглядит равномерным.
     animateTo(point, screen, targetScale, ms = 280) {
         cancelAnimationFrame(this.animFrame);
+        cancelAnimationFrame(this.inertiaFrame);
         this.animating = true;
+        this.zoomGoal = null;
         const from = this.screenOf(point.x, point.y);
+        // Далеко — летим дугой: сначала отдаляясь, потом снижаясь у цели.
+        const flight = Math.hypot(from.x - screen.x, from.y - screen.y) > Math.max(this.rect.width, this.rect.height) * 1.1
+            ? this.flightPath(point, screen, targetScale) : null;
+        if (flight) ms = Math.min(1500, Math.max(ms, 260 * flight.length));
         const s0 = this.scale, s1 = targetScale;
         const wasRegional = this.isRegionalZoom;
         const t0 = performance.now();
         const step = now => {
             const t = Math.min(1, (now - t0) / ms);
             const e = 1 - Math.pow(1 - t, 3);
-            this.scale = s0 * Math.pow(s1 / s0, e);
-            const k = this.pxPerUnit;
-            const sx = from.x + (screen.x - from.x) * e;
-            const sy = from.y + (screen.y - from.y) * e;
-            this.camX = point.x - (sx - this.rect.left) / k;
-            this.camY = point.y - (sy - this.rect.top) / k;
+            if (flight) {
+                const at = flight.at(t < 0.5 ? 4 * t * t * t : 1 - Math.pow(2 - 2 * t, 3) / 2);
+                this.scale = at.scale;
+                const k = this.pxPerUnit;
+                this.camX = at.x - (screen.x - this.rect.left) / k;
+                this.camY = at.y - (screen.y - this.rect.top) / k;
+            } else {
+                this.scale = s0 * Math.pow(s1 / s0, e);
+                const k = this.pxPerUnit;
+                const sx = from.x + (screen.x - from.x) * e;
+                const sy = from.y + (screen.y - from.y) * e;
+                this.camX = point.x - (sx - this.rect.left) / k;
+                this.camY = point.y - (sy - this.rect.top) / k;
+            }
             this.applyCamera();
             this.applyDetail();
             this.scheduleLabelUpdate();
@@ -411,6 +504,26 @@ class MapEngine {
             }
         };
         this.animFrame = requestAnimationFrame(step);
+    }
+
+    // Путь камеры «отдалиться — перелететь — приблизиться» (van Wijk, Nuij):
+    // по нему движение на экране кажется равномерным на любом расстоянии.
+    flightPath(point, screen, targetScale) {
+        const c = this.clientToMap(screen.x, screen.y), rho = 1.25, r2 = rho * rho;
+        const w0 = this.rect.width / this.pxPerUnit, w1 = this.rect.width / (this.baseScale * targetScale);
+        const u1 = Math.hypot(point.x - c.x, point.y - c.y);
+        const b0 = (w1 * w1 - w0 * w0 + r2 * r2 * u1 * u1) / (2 * w0 * r2 * u1);
+        const b1 = (w1 * w1 - w0 * w0 - r2 * r2 * u1 * u1) / (2 * w1 * r2 * u1);
+        const ra = Math.log(Math.sqrt(b0 * b0 + 1) - b0), rb = Math.log(Math.sqrt(b1 * b1 + 1) - b1);
+        const length = (rb - ra) / rho;
+        if (!Number.isFinite(length) || length <= 0) return null;
+        return { length, at: e => {
+            if (e >= 1) return { x: point.x, y: point.y, scale: targetScale };
+            const s = e * length;
+            const u = Math.min(1, Math.max(0, w0 / (r2 * u1) * (Math.cosh(ra) * Math.tanh(rho * s + ra) - Math.sinh(ra))));
+            const w = Math.min(w0 * Math.cosh(ra) / Math.cosh(rho * s + ra), this.maxView);
+            return { x: c.x + (point.x - c.x) * u, y: c.y + (point.y - c.y) * u, scale: this.rect.width / (w * this.baseScale) };
+        } };
     }
 
     centerOn(x, y) {
@@ -438,9 +551,13 @@ class MapEngine {
         if (k !== this.lastK) {
             const ratio = this.lastK ? k / this.lastK : 0;
             clearTimeout(this.strokeTimer);
-            if (!this.lastK || ratio > MapEngine.STROKE_STEP || ratio < 1 / MapEngine.STROKE_STEP) this.setStrokeScale(k);
+            // вблизи видимых элементов мало — правим чаще, и ничего не «дышит»
+            const limit = this.onScreen < 260 ? 1.04 : MapEngine.STROKE_STEP;
+            if (!this.lastK || ratio > limit || ratio < 1 / limit) this.setStrokeScale(k);
             else this.strokeTimer = setTimeout(() => this.setStrokeScale(this.pxPerUnit), 140);
         }
+        // отдалились — точные контуры только мешают скорости, не ждём остановки
+        if (this.detail && this.detail.active && k < MapDetail.HI * 0.75) this.detail.release();
         this.cull();
         this.scheduleDeclutter();
     }
@@ -448,6 +565,9 @@ class MapEngine {
     setStrokeScale(k) {
         if (k === this.lastK) return;
         this.lastK = k;
+        // мелко — дороги тоньше, трассы соседних областей не рисуем
+        this.svg.classList.toggle('dense', k < 34);
+        this.svg.classList.toggle('sparse', k < 22);
         this.svg.style.setProperty('--sw', (1 / k).toFixed(5) + 'px');
         this.svg.style.setProperty('--k', (1 / k).toFixed(5));
         // шаг штриховки — 7 экранных пикселей, линия — 2.5
@@ -489,16 +609,19 @@ class MapEngine {
         const x1 = this.camX - padX, x2 = this.camX + this.rect.width / k + padX;
         const y1 = this.camY - padY, y2 = this.camY + this.rect.height / k + padY;
 
-        for (const list of [this.cullRegions, this.cullLabels, this.cullCities, this.cullBadges, this.cullSeas]) {
+        let count = 0;
+        for (const list of [this.cullRegions, this.cullLabels, this.cullCities, this.cullBadges, this.cullSeas, this.cullWater]) {
             for (const item of list) {
                 const visible = item.x + item.w >= x1 && item.x <= x2
                              && item.y + item.h >= y1 && item.y <= y2;
+                if (visible) count++;
                 if (visible !== item.vis) {
                     item.vis = visible;
                     item.el.style.display = visible ? '' : 'none';
                 }
             }
         }
+        this.onScreen = count;
     }
 
     // Ставит масштаб так, чтобы точка карты `anchor` оказалась под экранной
@@ -621,6 +744,7 @@ class MapEngine {
         // тачпаде приходит как wheel с ctrlKey — он и так плавный.
         this.container.addEventListener('wheel', e => {
             e.preventDefault();
+            this.touched = true;
             this.measure();
             const delta = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
             if (e.ctrlKey) { this.zoomAt(this.scale * Math.exp(-delta * 0.01), e.clientX, e.clientY); return; }
@@ -658,6 +782,7 @@ class MapEngine {
                 // жест не потерялся, если палец уйдёт на панель.
                 this.isDragging = false;
                 this.wasDragging = true;
+                this.touched = true;
                 for (const id of this.pointers.keys()) {
                     try { this.container.setPointerCapture(id); } catch (err) { /* указатель уже отпущен */ }
                 }
@@ -678,6 +803,9 @@ class MapEngine {
                 const now = this.pinchState();
                 if (now.dist > 0 && this.pinch.dist > 0) {
                     this.placeCamera(this.pinch.scale * (now.dist / this.pinch.dist), this.pinch.anchor, now);
+                    const log = this.pinch.log = this.pinch.log || [];
+                    log.push({ t: performance.now(), s: this.scale, x: now.x, y: now.y });
+                    while (log.length > 2 && log[log.length - 1].t - log[0].t > 90) log.shift();
                 }
                 return;
             }
@@ -686,6 +814,7 @@ class MapEngine {
             const threshold = e.pointerType === 'mouse' ? 4 : 9;
             if (!this.wasDragging && Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > threshold) {
                 this.wasDragging = true;
+                this.touched = true;
                 if (!this.container.hasPointerCapture(e.pointerId)) this.container.setPointerCapture(e.pointerId);
             }
             if (!this.wasDragging) return;
@@ -705,10 +834,12 @@ class MapEngine {
             if (this.pointers.size === 1) {
                 // Щипок закончился, один палец остался — продолжаем тянуть с
                 // его текущего места, без рывка.
+                const pinch = this.pinch;
                 this.pinch = null;
                 const [rest] = this.pointers.values();
                 this.startDrag(rest.x, rest.y);
                 this.wasDragging = true;
+                this.coastZoom(pinch);
                 return;
             }
             if (this.pointers.size > 0) return;
@@ -808,6 +939,29 @@ class MapEngine {
         this.inertiaFrame = requestAnimationFrame(step);
     }
 
+    // Развели пальцы на ходу — масштаб ещё немного едет и плавно тормозит.
+    coastZoom(pinch) {
+        const log = pinch && pinch.log;
+        if (!log || log.length < 2) return;
+        const a = log[0], b = log[log.length - 1], dt = b.t - a.t;
+        if (dt < 15 || performance.now() - b.t > 90) return;
+        let v = Math.max(-0.006, Math.min(0.006, Math.log(b.s / a.s) / dt));    // доля масштаба в мс
+        if (Math.abs(v) < 0.0008) return;
+        const pivot = { x: b.x, y: b.y }, anchor = this.clientToMap(b.x, b.y);
+        let prev = performance.now();
+        const step = now => {
+            // оставшийся палец повёл карту — слушаемся его
+            if (this.pinch || (this.isDragging && this.samples.length > 3)) return;
+            const elapsed = Math.min(now - prev, 40);
+            prev = now;
+            this.placeCamera(this.scale * Math.exp(v * elapsed), anchor, pivot);
+            if (this.isDragging) { this.dragCamX = this.camX; this.dragCamY = this.camY; }
+            v *= Math.exp(-elapsed / 130);
+            if (Math.abs(v) > 0.0002) this.wheelFrame = requestAnimationFrame(step);
+        };
+        this.wheelFrame = requestAnimationFrame(step);
+    }
+
     wheelStep() {
         this.wheelFrame = null;
         if (!this.wheelTarget) return;
@@ -831,6 +985,7 @@ class MapEngine {
 
     // Плавно приблизить в 'factor' раз, подтянув точку касания к центру.
     zoomToward(clientX, clientY, factor) {
+        this.touched = true;
         this.measure();
         const safe = this.safeRect();
         const anchor = this.clientToMap(clientX, clientY);
@@ -839,6 +994,7 @@ class MapEngine {
     }
 
     panBy(dx, dy) {
+        this.touched = true;
         this.measure();
         const center = { x: this.rect.left + this.rect.width / 2, y: this.rect.top + this.rect.height / 2 };
         const anchor = this.clientToMap(center.x + dx, center.y + dy);
@@ -880,24 +1036,71 @@ class MapEngine {
             // нескольких крупных областей не получает подпись меньше заслуженной
             const width = Math.max(maxX - minX, 4);
             const height = Math.max(maxY - minY, 4);
-            // Размер подписи по размеру страны, но не больше 40 экранных
+            // Размер подписи по размеру страны, но не больше 30 экранных
             // пикселей: иначе у России или Казахстана на телефоне на весь
             // экран растягивается одна буква.
-            let fit = (width * 1.1) / Math.max(name.length * 0.55, 1);
+            let fit = (width * 1.05) / Math.max(name.length * MapEngine.CAPS, 1);
             fit = Math.min(fit, height * 0.7);
 
+            let x = sumX / sumW, y = sumY / sumW;
+            // Вытянутая наискосок страна (Норвегия, Италия, Вьетнам): подпись —
+            // вдоль неё, если так она выйдет заметно крупнее.
+            const lean = this.axisOf(component);
+            let angle = 0;
+            if (lean) {
+                const along = Math.min((lean.length * 0.8) / (name.length * MapEngine.CAPS), lean.width * 0.42);
+                // узкая страна (Норвегия): поперёк подпись легла бы на соседа
+                if (along > fit * 1.15 || lean.ratio > 7) { ({ x, y, angle } = lean); fit = along; }
+            }
             const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-            text.setAttribute('x', (sumX / sumW).toFixed(2));
-            text.setAttribute('y', (sumY / sumW).toFixed(2));
+            text.setAttribute('x', x.toFixed(2));
+            text.setAttribute('y', y.toFixed(2));
+            if (angle) text.setAttribute('transform', `rotate(${angle.toFixed(1)} ${x.toFixed(2)} ${y.toFixed(2)})`);
             text.setAttribute('class', 'country-label');
-            text.style.fontSize = `min(${fit.toFixed(3)}px, calc(var(--sw) * 40))`;
+            text.style.fontSize = `min(${fit.toFixed(3)}px, calc(var(--sw) * ${MapEngine.NAME_MAX}))`;
             text.textContent = name;
             fragment.appendChild(text);
-            this.countryLabels.push({ el: text, fit, x: sumX / sumW, y: sumY / sumW, text: name, own: countryId === this.data.playerCountry });
+            this.countryLabels.push({ el: text, fit, x, y, angle, text: name, own: countryId === this.data.playerCountry });
         }
         this.labelLayer.appendChild(fragment);
         this.updateLabelVisibility();
         this.scheduleDeclutter();
+    }
+
+    // Главная ось куска страны по настоящей форме областей (ShapesDB):
+    // центр тяжести, угол, длина вдоль и ширина поперёк.
+    axisOf(regions) {
+        if (typeof ShapesDB === 'undefined') return null;
+        let sum = 0, cx = 0, cy = 0;
+        const list = this.mainland(regions).map(id => ShapesDB[id]).filter(Boolean);
+        for (const [a, x, y] of list) { sum += a; cx += a * x; cy += a * y; }
+        if (!sum) return null;
+        cx /= sum; cy /= sum;
+        let xx = 0, yy = 0, xy = 0;
+        for (const [a, x, y, vx, vy, vxy] of list) {
+            const w = a / sum, dx = x - cx, dy = y - cy;
+            xx += w * (vx + dx * dx); yy += w * (vy + dy * dy); xy += w * (vxy + dx * dy);
+        }
+        const mean = (xx + yy) / 2, diff = Math.hypot((xx - yy) / 2, xy);
+        const ratio = (mean + diff) / Math.max(1e-6, mean - diff);
+        const angle = Math.atan2(2 * xy, xx - yy) / 2 * 180 / Math.PI;
+        // почти круглую страну не наклоняем, а почти стоймя подписываем только узкую (Чили)
+        if (ratio < 2.6 || Math.abs(angle) < 12 || (Math.abs(angle) > 66 && ratio < 5)) return null;
+        return { x: cx, y: cy, angle, ratio, length: Math.sqrt(12 * (mean + diff)), width: Math.sqrt(12 * Math.max(0, mean - diff)) };
+    }
+
+    // Самый большой кусок без далёких островов: Норвегия — без Шпицбергена.
+    mainland(regions) {
+        const left = new Set(regions.map(r => r.id)), area = ids => ids.reduce((s, id) => s + (ShapesDB[id] ? ShapesDB[id][0] : 0), 0);
+        const gap = (a, b) => Math.max(a.bx - b.bx - b.bw, b.bx - a.bx - a.bw, a.by - b.by - b.bh, b.by - a.by - a.bh);
+        let best = [];
+        while (left.size) {
+            const part = [left.values().next().value];
+            left.delete(part[0]);
+            for (const id of part) for (const other of left) if (gap(RegionsDB[id], RegionsDB[other]) < 6) { left.delete(other); part.push(other); }
+            if (area(part) > area(best)) best = part;
+        }
+        return best;
     }
 
     screenArea(id) {
@@ -980,7 +1183,7 @@ class MapEngine {
             }
         };
         hide(this.regionLabels, 11, 8);
-        hide(this.countryLabels, 40, 10);
+        hide(this.countryLabels, MapEngine.NAME_MAX, 9);
     }
 
     scheduleLabelUpdate() {
@@ -1015,14 +1218,17 @@ class MapEngine {
             const label = document.createElementNS(ns, 'text');
             label.setAttribute('class', `${city.isCapital ? 'capital-label' : 'city-label'} right`);
             label.textContent = city.name;
+            if (!city.isCapital) {
+                group.classList.add(city.population > 1e6 ? 'big' : city.population > 2.5e5 ? 'mid' : 'small');
+            }
             group.appendChild(label);
 
             fragment.appendChild(group);
             const cull = { el: group, x: city.x, y: city.y, w: 0, h: 0, vis: true };
             this.cullCities.push(cull);
             this.cityItems.push({
-                cull, label, x: city.x, y: city.y, text: city.name, tier: main ? 1 : 2,
-                size: city.isCapital ? 12 : 11,
+                cull, label, x: city.x, y: city.y, text: city.name, tier: main ? 1 : 2, inShown: city.regionId,
+                size: city.isCapital ? 12.5 : city.population > 1e6 ? 12 : city.population > 2.5e5 ? 11 : 10,
                 priority: (city.isCapital ? 3e9 : 0) + (main ? 1e9 : 0) + city.population,
             });
         }
@@ -1036,7 +1242,13 @@ class MapEngine {
     // следующего приближения. Считается, когда камера остановилась.
     scheduleDeclutter() {
         clearTimeout(this.declutterTimer);
-        this.declutterTimer = setTimeout(() => this.declutter(), 90);
+        const timer = this.declutterTimer = setTimeout(() => {
+            const settle = () => { if (this.detail && !this.animating) this.detail.update(); this.declutter(); };
+            if (document.hidden) { settle(); return; }
+            // на слабом телефоне 90 мс — это один кадр: если в следующем карта
+            // поехала дальше, таймер уже другой, и работа подождёт остановки
+            requestAnimationFrame(() => setTimeout(() => { if (timer === this.declutterTimer) settle(); }, 0));
+        }, 90);
     }
 
     declutter() {
@@ -1106,13 +1318,20 @@ class MapEngine {
                 if (!onScreen(p)) continue;
                 let spot = null;
                 for (const part of [1, 0.72, 0.5]) {
-                    const size = Math.min(40, c.fit * k) * part;
-                    if (size < 9) break;
+                    const size = Math.min(MapEngine.NAME_MAX, c.fit * k) * part;
+                    if (size < 8.5) break;
                     for (const shift of [0, -0.7, 0.7]) {
-                        const w = c.text.length * size * 0.66, y = p.y + shift * size;
-                        const box = { x1: p.x - w / 2, x2: p.x + w / 2, y1: y - size * 0.45, y2: y + size * 0.45 };
-                        if (hit(box)) continue;
-                        occupy(box);
+                        const w = c.text.length * size * MapEngine.CAPS;
+                        // наклонная подпись — цепочка коробок вдоль неё
+                        const turn = c.angle * Math.PI / 180, n = c.angle ? Math.max(2, Math.ceil(w / (size * 1.4))) : 1;
+                        const ox = p.x - Math.sin(turn) * shift * size, oy = p.y + Math.cos(turn) * shift * size;
+                        const half = w / n / 2, hx = Math.abs(Math.cos(turn)) * half + Math.abs(Math.sin(turn)) * size * 0.45, hy = Math.abs(Math.sin(turn)) * half + Math.abs(Math.cos(turn)) * size * 0.45;
+                        const boxes = Array.from({ length: n }, (_, i) => {
+                            const s = -w / 2 + half * (2 * i + 1), x = ox + Math.cos(turn) * s, y = oy + Math.sin(turn) * s;
+                            return { x1: x - hx, x2: x + hx, y1: y - hy, y2: y + hy };
+                        });
+                        if (boxes.some(hit)) continue;
+                        boxes.forEach(occupy);
                         spot = { part, dy: shift * size };
                         break;
                     }
@@ -1120,7 +1339,7 @@ class MapEngine {
                 }
                 c.el.classList.toggle('crowded', !spot);
                 if (!spot) continue;
-                c.el.style.fontSize = `min(${(c.fit * spot.part).toFixed(3)}px, calc(var(--sw) * ${40 * spot.part}))`;
+                c.el.style.fontSize = `min(${(c.fit * spot.part).toFixed(3)}px, calc(var(--sw) * ${MapEngine.NAME_MAX * spot.part}))`;
                 c.el.setAttribute('y', (c.y + spot.dy / k).toFixed(2));
             }
         }
@@ -1132,7 +1351,11 @@ class MapEngine {
         for (const f of this.fleetMarks) if (!f.own) mark(f, f.w, 16);
         // 5. войска соседей, о которых известно лишь, что они есть
         if (regional) for (const b of this.badges) if (b.kind === 'unknown') mark(b, b.w, 16);
-        const shownCities = this.cityItems.filter(c => c.cull.vis && (lod === 2 || (lod === 1 && c.tier === 1)));
+        const extra = this.detail && regional ? this.detail.towns : [];
+        const roomy = k >= 18;
+        if (!roomy) for (const t of extra) if (t.label) t.label.classList.add('crowded');
+        const shownCities = [...this.cityItems.filter(c => c.cull.vis && (lod === 2 || (lod === 1 && c.tier === 1) || (extra.length && roomy && c.inShown === this.detail.shown))),
+            ...extra.filter(t => t.kind === 'town' && roomy)];
         for (const c of shownCities) {
             const p = screen(c.x, c.y);
             c.p = p;
@@ -1163,7 +1386,7 @@ class MapEngine {
         const queue = [
             ...shownCities.filter(c => c.tier === 1).map(c => ['city', c]),
             ...regionItems.map(r => ['region', r]),
-            ...shownCities.filter(c => c.tier === 2).map(c => ['city', c]),
+            ...shownCities.filter(c => c.tier >= 2).map(c => ['city', c]),
         ];
         const decided = new Set();
         for (const [kind, item] of queue) {
@@ -1182,6 +1405,8 @@ class MapEngine {
                 item.el.classList.toggle('crowded', !place(item, p, true));
             }
         }
+        // аэропорты — после подписей: значок не должен вытеснить имя столицы
+        for (const t of extra) if (t.kind === 'airport') mark(t, 14, 14);
         // последними — моря: подпись стоит над центром зоны
         if (regional) for (const s of this.seaLabels) mark(s, s.text.length * 6.2, 11, -18);
     }
@@ -1207,6 +1432,13 @@ class MapEngine {
         return String(Math.floor(num));
     }
 
+    // Сменить контур области (обычный ↔ точный) вместе со штриховкой заражения.
+    setShape(id, d) {
+        this.paths.get(id).setAttribute('d', d);
+        const hatch = this.falloutKey && this.falloutLayer.querySelector(`.fallout-hatch[data-region="${id}"]`);
+        if (hatch) hatch.setAttribute('d', d);
+    }
+
     // --- ядерное заражение ------------------------------------------------------
     // Поверх области — жёлтая косая штриховка, в центре — значок ☢️ с числом
     // оставшихся ходов. Держится, пока длится заражение.
@@ -1225,6 +1457,7 @@ class MapEngine {
             const hatch = document.createElementNS(ns, 'path');
             hatch.setAttribute('d', src.getAttribute('d'));
             hatch.setAttribute('class', 'fallout-hatch');
+            hatch.dataset.region = id;
             fragment.appendChild(hatch);
             const left = this.data.nuclear.fallout[id] - this.data.turn;
             const mark = document.createElementNS(ns, 'g');
@@ -1574,3 +1807,5 @@ MapEngine.LABEL_LINK_GAP = 6;
 // На сколько может уйти масштаб, прежде чем толщина линий пересчитается
 // посреди движения (см. applyCamera).
 MapEngine.STROKE_STEP = 1.12;
+MapEngine.NAME_MAX = 30;       // крупнейшая подпись страны, экранных пикселей
+MapEngine.CAPS = 0.78;         // ширина прописной буквы с разрядкой, долей кегля

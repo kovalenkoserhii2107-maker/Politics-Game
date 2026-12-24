@@ -54,10 +54,10 @@ button { font-family: inherit; }
 }
 /* На глобальном уровне обводка совпадает с заливкой — видны только границы стран */
 #world-map.global-view .region { stroke-opacity: 1; }
-#world-map.regional-view .region { stroke: rgba(0, 0, 0, 0.45) !important; stroke-opacity: 1; }
+#world-map.regional-view .region { stroke: rgba(0, 0, 0, 0.38) !important; stroke-opacity: 1; }
 
 #world-map .region.selected-region {
-    stroke: #fff !important; stroke-width: calc(var(--sw) * 2.5) !important;
+    stroke: #fff !important; stroke-width: calc(var(--sw) * 1.9) !important;
     filter: brightness(1.22) saturate(1.1);
 }
 #world-map .region.selected-country {
@@ -79,7 +79,8 @@ button { font-family: inherit; }
 .country-label {
     fill: rgba(255,255,255,0.92); font-weight: 700; text-anchor: middle;
     dominant-baseline: middle; pointer-events: none;
-    paint-order: stroke; stroke: rgba(0,0,0,0.55); stroke-width: 0.35;
+    paint-order: stroke; stroke: rgba(6,8,12,0.62); stroke-width: calc(var(--sw) * 2.6); stroke-linejoin: round;
+    text-transform: uppercase; letter-spacing: 0.07em;
 }
 
 /* Подписи, города, значки войск и ступени детализации — в css/map.css */
@@ -543,7 +544,7 @@ body { overscroll-behavior: none; }
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap">
 <link rel="stylesheet" href="css/campaign.css?v=fe17f3ba7c">
 <link rel="stylesheet" href="css/theme.css?v=d150d25ee1">
-<link rel="stylesheet" href="css/map.css?v=983b40bfc5">
+<link rel="stylesheet" href="css/map.css?v=641cd4718c">
 <link rel="stylesheet" href="css/start.css?v=3c5d3289f1">
 </head>
 <body>
@@ -1060,11 +1061,14 @@ body { overscroll-behavior: none; }
 
 <!-- Данные карты (сгенерированы tools/build_map.js) -->
 <script src="js/data/CountriesDB.js?v=f820524eea"></script>
-<script src="js/data/RegionsDB.js?v=a24ccb341d"></script>
-<script src="js/data/NeighborsDB.js?v=7630c03160"></script>
-<script src="js/data/BordersDB.js?v=4670cecd70"></script>
+<script src="js/data/RegionsDB.js?v=d6f0846fa9"></script>
+<script src="js/data/NeighborsDB.js?v=6aa5ceee7b"></script>
+<script src="js/data/BordersDB.js?v=14ad7ca717"></script>
 <script src="js/data/CitiesDB.js?v=255cd1f52a"></script>
-<script src="js/data/SeasDB.js?v=f7ae7ab0dd"></script>
+<script src="js/data/WaterDB.js?v=3266ec8222"></script>
+<script src="js/data/ShapesDB.js?v=3b98c130ea"></script>
+<script src="js/data/DetailIndex.js?v=589bae9980"></script>
+<script src="js/data/SeasDB.js?v=9fcd8d51bd"></script>
 
 <!-- Движок -->
 <script src="js/UnitsDB.js?v=8ed53808f1"></script>
@@ -1093,13 +1097,14 @@ body { overscroll-behavior: none; }
 <script src="js/FleetUI.js?v=fbbafbefdd"></script>
 <script src="js/GameData.js?v=220b8467df"></script>
 <script src="js/AI.js?v=5afff62664"></script>
-<script src="js/MapEngine.js?v=537103c030"></script>
+<script src="js/MapDetail.js?v=6b6c57fa7a"></script>
+<script src="js/MapEngine.js?v=49389a4656"></script>
 <script src="js/Herald.js?v=7193ecf5cd"></script>
 <script src="js/Replay.js?v=ac2fc24f18"></script>
 <script src="js/Nav.js?v=301d5c1aa4"></script>
 <script src="js/UIManager.js?v=a501be0349"></script>
 <script src="js/GameLoop.js?v=7426841163"></script>
 <script src="js/Tutorial.js?v=1470f7dcbf"></script>
-<script src="js/main.js?v=db61e43d84"></script>
+<script src="js/main.js?v=0f18108590"></script>
 </body>
 </html>

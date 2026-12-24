@@ -19,15 +19,10 @@ const fs = require('fs');
 const path = require('path');
 const pc = require('polygon-clipping');
 
-const [, , file50, file10] = process.argv;
-if (!file50 || !file10) {
-    console.error('Использование: node prepare_admin1.js <ne_50m_admin_1.geojson> <ne_10m_admin_1.geojson>');
-    process.exit(1);
-}
-
 const SOURCES = { US: 50, CA: 50, RU: 50, UA: 10 };
-// в 1:50m эти регионы испорчены (у Карелии там — только островок) — из 1:10m
-const FROM_10M = { RU: new Set(['Karelia']) };
+// в 1:50m эти регионы испорчены (у Карелии там — только островок, а сама она
+// приписана Мурманской области) — из 1:10m
+const FROM_10M = { RU: new Set(['Karelia', 'Murmansk']) };
 // какой регион к какому присоединить (по полю name источника)
 const MERGE = {
     US: { 'District of Columbia': 'Maryland' },
@@ -69,6 +64,15 @@ const CAPITALS = {
         'Kirovohrad': 'Кропивницкий',
     },
 };
+module.exports = { SOURCES, MERGE, TO_UA, KEEP_NAME, CAPITALS };
+if (require.main !== module) return;    // нужны только справочники (build_details.js)
+
+const [, , file50, file10] = process.argv;
+if (!file50 || !file10) {
+    console.error('Использование: node prepare_admin1.js <ne_50m_admin_1.geojson> <ne_10m_admin_1.geojson>');
+    process.exit(1);
+}
+
 const TOLERANCE = 0.01;   // градусы: упрощение контура, ~1 км
 
 // Дуглас — Пекер для кольца (первая и последняя точки совпадают)

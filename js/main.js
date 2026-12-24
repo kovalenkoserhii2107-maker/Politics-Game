@@ -22,6 +22,7 @@ class GameCore {
         document.addEventListener('fleetTarget', e => this.fleetTo(e.detail));
         document.addEventListener('panelClosed', () => {
             this.map.clearSelection();
+            this.map.leaveRegion();
             this.cancelTargeting();
             this.panelRegion = null;
             this.panelSea = null;
@@ -995,7 +996,8 @@ class GameCore {
     }
 
     // --- карточки ------------------------------------------------------------
-    showRegion(regionId) {
+    // near — подлететь, если область на экране мелкая
+    showRegion(regionId, near = false) {
         const region = this.data.getRegion(regionId);
         if (!region) return;
         this.panelRegion = regionId;
@@ -1005,7 +1007,8 @@ class GameCore {
         this.ui.showRegionInfo(region, this.data.getCountry(region.owner), this.data);
         this.updateActionButtons(regionId);
         document.getElementById('panel-pager').hidden = region.owner !== this.data.playerCountry || this.data.regionsByCountry[region.owner].length < 2;
-        this.map.ensureVisible(region.lx, region.ly);
+        if (near) this.map.presentRegion(regionId);
+        else this.map.ensureVisible(region.lx, region.ly);
     }
 
     // Карточка моря: что там, наша эскадра и её поход, чужие флоты, разведка.
@@ -1165,6 +1168,7 @@ class GameCore {
             this.armyAction = { active: true, type, fromId: regionId, forces };
             this.map.enableTargetSelection(targets, type === 'attack' || type === 'landing' ? 'attack-target' : 'move-target');
             this.ui.closePanelKeepTargeting();
+            this.map.frameTargets(regionId, targets);
             this.ui.showTargetBanner(type === 'move' ? 'Коснитесь области для марша' : type === 'give' ? 'Коснитесь области союзника' : type === 'landing' ? 'Коснитесь берега для высадки' : 'Коснитесь цели атаки');
         });
 
@@ -1548,7 +1552,7 @@ class GameCore {
         const region = this.data.getRegion(regionId);
         if (!region) return;
         this.setPanelReturn(null);      // выбрали на карте — возвращаться некуда
-        if (this.map.isRegionalZoom) this.showRegion(regionId);
+        if (this.map.isRegionalZoom) this.showRegion(regionId, true);
         else this.showCountry(region.owner);
     }
 }
