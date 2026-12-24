@@ -3,8 +3,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 function engine(){
  const values=new Map();let seed=123456;const math=Object.create(Math);math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};const context=vm.createContext({console,Date,Math:math,structuredClone,localStorage:{setItem:(k,v)=>values.set(k,v),getItem:k=>values.get(k)||null,removeItem:k=>values.delete(k),key:i=>[...values.keys()][i]??null,get length(){return values.size;}}});
- for(const file of ['data/CountriesDB','data/RegionsDB','data/NeighborsDB','data/CitiesDB','data/SeasDB','UnitsDB','Tech','Economy','Diplomacy','Missions','Score','Events','Unrest','Trade','Council','Nuclear','World','Credit','Grand','Generals','Ops','Seasons','Embargo','Shipping','Navy','GameData','AI','Finance','GameLoop','Herald','Nav'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../js',file+'.js'),'utf8'),context);
- return Object.assign(vm.runInContext('({Herald,Nav,Generals,GENERALS,GENERAL_TRAITS,Ops,OPS,OPS_RULES,Seasons,SEASONS,Embargo,EMBARGO,SeasDB,Grand,GRAND,GRAND_RULES,Credit,BOND,IMF,Shipping,SHIPPING,STRAITS,Navy,NAVY,SHIPS,GameData,AI,SaveGame,GameLoop,RegionsDB,UnitsDB,DEVELOPMENT,POLICIES,Economy,RESOURCES,ECONOMY,Tech,TECH_TREE,MODERNIZATION,Diplomacy,DIPLOMACY,Missions,MISSION_KINDS,MISSION_RULES,Score,GOALS,Events,EVENTS,DEBT,CYCLES,INFRA,Unrest,REVOLT,Trade,Council,COUNCIL,RULES,Nuclear,NUCLEAR,World,WORLD,TRAITS})',context),{localStorage:context.localStorage});
+ for(const file of ['data/CountriesDB','data/RegionsDB','data/NeighborsDB','data/CitiesDB','data/SeasDB','UnitsDB','Tech','Economy','Diplomacy','Missions','Score','Events','People','Ruler','Court','Unrest','Trade','Council','Nuclear','World','Credit','Grand','Generals','Ops','Seasons','Embargo','Shipping','Navy','GameData','AI','Finance','GameLoop','Herald','Nav'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../js',file+'.js'),'utf8'),context);
+ return Object.assign(vm.runInContext('({People,Portrait,Ruler,RULER,ORIGINS,POSTS,Court,SCENES,Herald,Nav,Generals,GENERALS,GENERAL_TRAITS,Ops,OPS,OPS_RULES,Seasons,SEASONS,Embargo,EMBARGO,SeasDB,Grand,GRAND,GRAND_RULES,Credit,BOND,IMF,Shipping,SHIPPING,STRAITS,Navy,NAVY,SHIPS,GameData,AI,SaveGame,GameLoop,RegionsDB,UnitsDB,DEVELOPMENT,POLICIES,Economy,RESOURCES,ECONOMY,Tech,TECH_TREE,MODERNIZATION,Diplomacy,DIPLOMACY,Missions,MISSION_KINDS,MISSION_RULES,Score,GOALS,Events,EVENTS,DEBT,CYCLES,INFRA,Unrest,REVOLT,Trade,Council,COUNCIL,RULES,Nuclear,NUCLEAR,World,WORLD,TRAITS})',context),{localStorage:context.localStorage});
 }
 test('casualties are invariant under splitting an attack into orders',()=>{
  const {GameData}=engine();const fight=split=>{const d=new GameData('UA',{scenario:'war2024'});for(const id of ['UA-2','RU-62']){d.regions[id].army=d.emptyArmy();d.regions[id].army.infantry=10;}
@@ -853,6 +853,7 @@ test('battle: a strike from several regions gets a flank bonus; odds include str
     const { GameData, RULES } = engine();
     const setup = () => {
         const d = new GameData('UA');
+        d.rulers = {};     // без случайных бонусов правителя
         d.startWar('UA', 'MD');
         const target = d.getCountryRegions('MD').find(r => d.getNeighbors(r.id).filter(id => d.regions[id]?.owner === 'UA').length >= 1);
         // две свои области рядом с целью
@@ -1953,7 +1954,7 @@ test('navy stage 3: nuclear submarines cross two seas, carriers see further, a m
     assert.equal(Nuclear.price(e, 'GB', coast.id, 'atom'), full / 2);
 });
 test('generals: hire, bonus to strike, promotion, capture, reload',()=>{
- const {GameData,Generals,GENERALS}=engine(),d=new GameData('UA',{scenario:'war2024'});const c=d.countries.UA;c.influence=100;c.money=1e9;
+ const {GameData,Generals,GENERALS}=engine(),d=new GameData('UA',{scenario:'war2024'});d.rulers={};const c=d.countries.UA;c.influence=100;c.money=1e9;
  const from='UA-2',to=d.getValidAttackTargets(from).find(id=>d.regions[id].owner==='RU')||'RU-62';
  d.regions[from].army=d.emptyArmy();d.regions[from].army.tanks=400;d.regions[to].army=d.emptyArmy();d.regions[to].army.infantry=5;
  const plain=d.strikeEstimate(to,{tanks:300},from).attack;const money=c.money;
@@ -2014,4 +2015,55 @@ test('every war, peace and treaty scene has a herald to show',()=>{
  const {GameData,Herald}=engine(),d=new GameData('UA');
  for(const kind of ['war','peace','embargo','alliance','pact','deal'])assert.ok(Herald.KINDS[kind].ms>0,kind);
  assert.match(Herald.note(d,{t:'war',by:'IN',was:'PK',joined:['UA']}),/Пакистан: Украина/);
+});
+test('ruler: every human has one, setup works once and rejects bad input, bonuses reach budget and battle',()=>{
+ const {GameData,Ruler,POSTS}=engine();const d=new GameData('UA',{humans:['PL']});assert.deepEqual(Object.keys(d.rulers).sort(),['PL','UA']);
+ const r=Ruler.of(d,'UA');assert.equal(r.court.length,Object.keys(POSTS).length);assert.ok(r.family.length);assert.equal(Ruler.of(d,'DE'),null);assert.equal(Ruler.bonus(d,'DE','tax'),0);
+ assert.equal(Ruler.leader(d,'DE').name,Ruler.leader(new GameData('UA'),'DE').name,'правитель ИИ один и тот же');
+ for(const bad of [{name:'',sex:'m',look:1,origin:'spy'},{name:'А',sex:'x',look:1,origin:'spy'},{name:'А',sex:'m',look:-1,origin:'spy'},{name:'А',sex:'m',look:1,origin:'toString'}])assert.equal(d.act('setupRuler',bad).ok,false);
+ assert.equal(d.act('setupRuler',{name:' Иван <b> Тест ',sex:r.me.sex,look:5,origin:'tycoon'}).ok,true);assert.equal(r.me.name,'Иван b Тест');assert.equal(d.act('setupRuler',{name:'Другой',sex:'m',look:5,origin:'spy'}).ok,false);
+ assert.ok(Math.abs(Ruler.bonus(d,'UA','tax')-(0.05+0.02*Ruler.post(r,'finance').skill))<1e-9);const tax=d.countryBalance('UA').tax,k=1+Ruler.bonus(d,'UA','tax');delete d.rulers.UA;assert.ok(Math.abs(tax/d.countryBalance('UA').tax-k)<1e-3);
+});
+test('court actions: one weekly deed, prices, wrong arrest hurts, right arrest crushes the plot',()=>{
+ const {GameData,Ruler,RULER}=engine();const d=new GameData('UA'),r=Ruler.of(d,'UA'),c=d.countries.UA;c.money=1e9;c.influence=50;
+ r.health=50;assert.equal(d.act('courtAction','rest').ok,true);assert.equal(r.health,50+RULER.ACT_REST);assert.equal(d.act('courtAction','speech').ok,false,'дело недели уже занято');
+ const p=r.court[0];p.temper='loyal';p.loyalty=40;const money=c.money;assert.equal(d.act('courtAction','gift',p.id).ok,true);assert.ok(c.money<money&&p.loyalty===40+RULER.GIFT);assert.equal(d.act('courtAction','gift',p.id).ok,false);
+ const a=r.authority;assert.equal(d.act('courtAction','arrest',p.id).guilty,false);assert.equal(r.authority,a-RULER.WRONG_ARREST);assert.equal(r.court.length,4,'место занял новый человек');assert.equal(Ruler.find(r,p.id),null);
+ const q=r.court[1];r.plot={kind:'coup',lead:q.id,from:null,members:[q.id],power:80,known:false};assert.ok(Ruler.shown(r,{...q,loyalty:10},50)>50,'заговорщик скрывает неверность');
+ assert.equal(d.act('courtAction','arrest',q.id).guilty,true);assert.equal(r.plot,null);assert.equal(d.act('courtAction','arrest',99999).ok,false);assert.equal(d.act('courtAction','nope').ok,false);
+ d.turn++;assert.equal(d.act('courtAction','feast').ok,true);d.turn++;assert.equal(d.act('courtAction','feast').ok,false,'приём не каждый ход');
+});
+test('succession: the heir takes over, without heirs a minister does, the game goes on and saves',()=>{
+ const {GameData,Ruler}=engine();const d=new GameData('UA'),r=Ruler.of(d,'UA');const heir=Ruler.person('UA',r,{rel:'child',age:25});r.family.push(heir);r.heir=heir.id;const old=r.me.name;
+ Ruler.die(d,'UA','illness');assert.equal(r.me.name,heir.name);assert.equal(r.line[0].name,old);assert.equal(Ruler.find(r,heir.id),null);assert.ok(d.decisions.some(x=>x.type==='court'&&x.scene==='succession'));
+ r.family=[];r.heir=null;const names=r.court.map(p=>p.name);Ruler.die(d,'UA','coup');assert.ok(names.includes(r.me.name));assert.equal(r.court.length,4);assert.equal(d.gameOver,false);
+ const baby=Ruler.person('UA',r,{rel:'child',age:2});r.family=[baby];assert.equal(d.act('courtAction','heir',baby.id).ok,false);
+ const back=GameData.restore(JSON.parse(JSON.stringify(d.serialize())));assert.equal(JSON.stringify(back.rulers),JSON.stringify(d.rulers));assert.equal(JSON.stringify(back.decisions),JSON.stringify(d.decisions));
+});
+test('every court scene can be described and every option answered; blocked options are refused',()=>{
+ const {GameData,Ruler,Court,SCENES}=engine();let seen=0;
+ for(const key of Object.keys(SCENES))for(let i=0;i<4;i++){
+  const d=new GameData('UA',{scenario:'war2024'}),r=Ruler.of(d,'UA');d.turn=20;d.countries.UA.money=1e9;d.countries.UA.influence=80;r.health=50;r.authority=['crowd'].includes(key)?30:60;
+  for(const p of r.court){p.loyalty=45;p.skill=2;p.temper='greedy';}r.me.age=40;for(const p of r.family)if(p.rel==='child')p.age=key==='kinpost'?24:20;if(['marriage','kinsman'].includes(key))r.family=[];if(r.family.length>5)r.family.length=5;for(const p of r.family)if(p.rel==='spouse')p.age=35;
+  if(key!=='letter')r.plot={kind:key==='poison'?'poison':key==='sniper'?'foreign':'coup',lead:key==='sniper'?null:r.court[0].id,from:key==='sniper'?'RU':null,members:key==='sniper'?[]:[r.court[0].id],power:100,known:true};
+  let ctx=null;if(key==='coup'||key==='poison')ctx={who:r.court[0].id};else if(key==='sniper')ctx={land:'RU'};else if(key==='succession'){Ruler.die(d,'UA','coup');ctx=d.decisions.pop().ctx;}else for(let k=0;k<60&&!ctx;k++)ctx=SCENES[key].when(d,'UA',r);
+  if(!ctx){assert.ok(['school'].includes(key),key);continue;}const x={type:'court',from:'UA',scene:key,ctx};assert.ok(Court.validDecision(x),key+JSON.stringify(ctx));d.decisions=[x];assert.equal(Court.stale(d,x),false,key);
+  const s=Court.describe(d,x);assert.ok(s.text.length>10&&!/undefined|NaN|null/.test(JSON.stringify([s.text,s.options,s.person.name,s.person.sub])),key+s.text);assert.ok(s.options.length>=2&&!s.options.at(-1).blocked);
+  if(i>=s.options.length)continue;const res=d.act('answerDecision',i);assert.ok(res.ok&&res.summary&&!/undefined|NaN/.test(res.summary),key+i);assert.doesNotThrow(()=>GameData.validateSave(JSON.parse(JSON.stringify(d.serialize()))),key+i);seen++;}
+ assert.ok(seen>60);
+ const d=new GameData('UA'),r=Ruler.of(d,'UA');d.countries.UA.money=0;d.decisions=[{type:'court',from:'UA',scene:'parade',ctx:{who:Ruler.post(r,'war').id,cost:1e6}}];
+ assert.equal(d.act('answerDecision',0).ok,false);assert.equal(d.decisions.length,1,'недоступный ответ не съедает сцену');assert.equal(d.act('answerDecision',7).ok,false);assert.equal(d.act('answerDecision',1).ok,true);
+});
+test('court over the network: replaying a guest’s commands gives the same ruler; old saves get one; bad data rejected',()=>{
+ const {GameData,Ruler}=engine();const d=new GameData('UA',{humans:['PL']});const guest=GameData.restore(JSON.parse(JSON.stringify(d.serialize())));guest.becomePlayer('PL');guest.recorder=[];
+ const who=Ruler.of(guest,'PL').court[2].id;guest.act('setupRuler',{name:'Анна Тест',sex:'f',look:77,origin:'spy'});guest.act('courtAction','speech');guest.act('courtAction','gift',who);guest.act('courtAction','arrest',who);
+ assert.equal(d.replay('PL',JSON.parse(JSON.stringify(guest.recorder))),0);assert.equal(JSON.stringify(d.rulers.PL),JSON.stringify(guest.rulers.PL));
+ assert.equal(d.replay('PL',[{name:'courtAction',args:['rest',null,'UA']}]),1,'чужим правителем не распорядиться');
+ const old=d.serialize();delete old.rulers;assert.equal(GameData.restore(JSON.parse(JSON.stringify(old))).rulers.UA.court.length,4);
+ for(const spoil of [r=>r.authority=200,r=>r.me.name='<img>',r=>r.court[0].temper='x',r=>r.plot={kind:'zzz'}]){const bad=JSON.parse(JSON.stringify(d.serialize()));spoil(bad.rulers.UA);assert.throws(()=>GameData.restore(bad));}
+});
+test('a neglected court plots and strikes, a spared plotter dissolves the plot',()=>{
+ const {GameData,Ruler,Court}=engine();const d=new GameData('UA'),r=Ruler.of(d,'UA');d.turn=10;for(const p of r.court)p.loyalty=5;let struck=false;
+ for(let i=0;i<60&&!struck;i++){for(const p of r.court)p.loyalty=5;Ruler.endTurn(d,[]);d.turn++;struck=d.decisions.some(x=>x.type==='court'&&['coup','poison'].includes(x.scene));}
+ assert.ok(struck);d.decisions=[];for(const p of [...r.court,...r.family])p.loyalty=90;Ruler.endTurn(d,[]);assert.equal(r.plot,null);
 });

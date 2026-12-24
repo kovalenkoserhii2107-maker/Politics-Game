@@ -57,6 +57,7 @@ class GameCore {
         this.initGovernment();
         this.initTopButtons();
         this.initMapControls();
+        this.court = new RulerUI(this);
         this.nav = new Nav(this);
 
         // На телефоне вкладку могут выгрузить в любой момент — сохраняемся при сворачивании.
@@ -135,7 +136,7 @@ class GameCore {
         this.ui.updateOrdersPanel(d);
         const report = this.hotseatReports && this.hotseatReports[cc];
         if (report) { delete this.hotseatReports[cc]; this.loop.showReport(report); }
-        else { SaveGame.save(d); this.loop.afterSummary(); }
+        else { SaveGame.save(d); this.court.setup(() => this.loop.afterSummary()); }
     }
 
     // --- действия из карточек и окон ---------------------------------------
@@ -163,6 +164,7 @@ class GameCore {
             return;
         }
         if (action === 'goto-region') { this.goFromWindow(btn.dataset.region); return; }
+        if (action === 'open-ruler') { this.ui.hideModal('gov-modal'); this.court.show(); return; }
         if (action === 'open-generals') { this.ui.hideModal('gov-modal'); this.ui.showGenerals(d); return; }
         if (action === 'mission-go') { this.goToMission(d.missions[+btn.dataset.index]); return; }
         if (action === 'ping') {
@@ -869,7 +871,7 @@ class GameCore {
     onNewWorld(report) {
         this.cancelTargeting();
         this.ui.closePanel();
-        for (const id of ['diplo-modal', 'campaign-modal', 'gov-modal', 'finance-modal', 'straits-modal', 'grand-modal', 'fleet-modal', 'science-modal', 'decision-modal', 'trade-modal', 'regions-modal', 'generals-modal', 'search-modal']) this.ui.hideModal(id);
+        for (const id of ['diplo-modal', 'campaign-modal', 'gov-modal', 'finance-modal', 'straits-modal', 'grand-modal', 'fleet-modal', 'science-modal', 'decision-modal', 'trade-modal', 'regions-modal', 'generals-modal', 'search-modal', 'ruler-modal', 'scene-modal', 'setup-modal']) this.ui.hideModal(id);
         this.loop.failed = false;
         this.loop.awaitingSummary = false;
         this.loop.stopReplay();
@@ -937,7 +939,7 @@ class GameCore {
             'gov-modal': () => this.openGovernment(), 'finance-modal': () => this.openFinance(), 'diplo-modal': () => this.openDiplomacy(),
             'campaign-modal': () => this.ui.showCampaign(d), 'fleet-modal': () => this.ui.showFleet(d), 'regions-modal': () => { this.ui.closePanel(); this.ui.showRegions(d); },
             'science-modal': () => this.ui.showScience(d), 'grand-modal': () => this.ui.showGrand(d), 'straits-modal': () => this.ui.showStraits(d),
-            'generals-modal': () => this.ui.showGenerals(d), 'history-modal': () => this.ui.showHistory(d.history), 'stats-modal': () => this.ui.showStats(d),
+            'generals-modal': () => this.ui.showGenerals(d), 'ruler-modal': () => this.court.show(), 'history-modal': () => this.ui.showHistory(d.history), 'stats-modal': () => this.ui.showStats(d),
         }[id];
         if (open) open();
     }
@@ -1664,8 +1666,12 @@ class GameCore {
             if (session) SaveGame.campaignRole = session.role;
             window.game = new GameCore(data);
             if (session) window.game.attachNet(session);
-            if (tutorial && !session) new Tutorial(window.game).start();
-            else if (!data.hotseat && !data.gameOver && !data.decisions.length && data.turn === 0 && !data.campaign.budget) window.game.ui.showCampaign(data);
+            const begin = () => {
+                if (tutorial && !session) new Tutorial(window.game).start();
+                else if (!data.hotseat && !data.gameOver && !data.decisions.length && data.turn === 0 && !data.campaign.budget) window.game.ui.showCampaign(data);
+            };
+            // сначала знакомство: кто теперь правит страной (за одним столом — у каждого в свой ход)
+            if (data.hotseat || data.decisions.length) begin(); else window.game.court.setup(begin);
         };
 
         // --- игра по Wi-Fi: лобби ------------------------------------------

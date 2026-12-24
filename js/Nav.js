@@ -115,14 +115,15 @@ class Nav {
 
     refresh() {
         const list = this.list = this.tips();
-        const html = list.map(t => `<button type="button" class="tip ${t.tone}" data-tip="${t.key}"><span>${t.icon}</span>${this.game.ui.escape(t.text)}</button>`).join('');
+        const html = RulerUI.chip(this.game.data, s => this.game.ui.escape(s)) + list.map(t => `<button type="button" class="tip ${t.tone}" data-tip="${t.key}"><span>${t.icon}</span>${this.game.ui.escape(t.text)}</button>`).join('');
         if (this.shown === html) return;
         this.shown = html;
         this.strip.innerHTML = html;
-        this.strip.hidden = !list.length;
+        this.strip.hidden = !html;
     }
 
     follow(key) {
+        if (key === 'ruler') { this.game.openWindow('ruler-modal'); return; }
         const tip = (this.list || []).find(t => t.key === key), { game } = this;
         if (!tip) return;
         if (tip.regions) {
@@ -213,7 +214,7 @@ class Nav {
             if (modal.id === 'summary-modal') ui.closeSummary();
             else if (modal.id === 'trade-modal') document.getElementById('close-trade-btn').click();
             // решение и конец партии ждут ответа — их «Назад» не закрывает
-            else if (!['decision-modal', 'gameover-modal'].includes(modal.id)) ui.modalBack(modal.id);
+            else if (!['decision-modal', 'gameover-modal', 'scene-modal', 'setup-modal'].includes(modal.id)) ui.modalBack(modal.id);
             return true;
         }
         if (!document.getElementById('hotseat-screen').hidden) return true;

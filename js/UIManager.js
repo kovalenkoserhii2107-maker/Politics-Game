@@ -8,7 +8,7 @@ class UIManager {
     // Окна, между которыми можно ходить «назад».
     static WINDOWS = {
         'gov-modal': 'Власть', 'diplo-modal': 'Дипломатия', 'finance-modal': 'Финансы', 'campaign-modal': 'Задания', 'fleet-modal': 'Флот',
-        'regions-modal': 'Области', 'science-modal': 'Наука', 'grand-modal': 'Проекты', 'straits-modal': 'Проливы', 'generals-modal': 'Генералы',
+        'regions-modal': 'Области', 'science-modal': 'Наука', 'grand-modal': 'Проекты', 'straits-modal': 'Проливы', 'generals-modal': 'Генералы', 'ruler-modal': 'Правитель',
         'history-modal': 'Журнал', 'stats-modal': 'Графики',
     };
 
@@ -55,7 +55,7 @@ class UIManager {
             if (e.key === 'Escape') {
                 e.stopImmediatePropagation();
                 if (modal.id === 'summary-modal') this.closeSummary();
-                else if (!['decision-modal', 'gameover-modal'].includes(modal.id)) this.hideModal(modal.id);
+                else if (!['decision-modal', 'gameover-modal', 'scene-modal', 'setup-modal'].includes(modal.id)) this.hideModal(modal.id);
             }
             if (e.key === 'Tab') {
                 const targets = [...modal.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), summary')].filter(el => el.getClientRects().length);
@@ -584,6 +584,12 @@ class UIManager {
     }
 
     // --- карточка страны ---------------------------------------------------------
+    // Кто правит страной: у людей — их правитель, у остальных — вымышленный.
+    leaderTag(data, cc) {
+        const p = Ruler.leader(data, cc);
+        return `<span class="tag leader-tag">${Portrait.svg(p, { role: p.human ? 'ruler' : 'leader', size: 28 })}${this.escape(p.name)}</span>`;
+    }
+
     showCountryInfo(country, stats, data) {
         if (!country) return;
         const isPlayer = country.id === data.playerCountry;
@@ -596,6 +602,7 @@ class UIManager {
         const capital = data.regions[country.capital];
         document.getElementById('panel-tags').innerHTML = [
             this.relationTag(data, country.id),
+            country.playable && data.regionsByCountry[country.id].length ? this.leaderTag(data, country.id) : '',
             capital ? `<button type="button" class="tag tag-link" data-action="goto-region" data-region="${capital.id}">🏛️ ${this.escape(capital.name)} ›</button>` : '',
             this.tag(`${stats.regions} обл.`),
             !data.isHuman(country.id) && country.playable ? this.tag(`${World.trait(data, country.id).icon} ${World.trait(data, country.id).name}`, World.traitId(data, country.id) === 'expansionist' ? 'war' : '') : '',

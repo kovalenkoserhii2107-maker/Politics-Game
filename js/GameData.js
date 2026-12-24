@@ -106,6 +106,7 @@ class GameData {
         this.seats = {};
         for (const cc of this.humans.slice(1)) this.seats[cc] = GameData.emptySeat();
         this.build();
+        Ruler.init(this);           // правители людей: имя, двор, семья
         if (!options.restoring) {
             World.seed(this);
             Council.elect(this);
@@ -740,6 +741,13 @@ class GameData {
             if (accept) revolt.accepted = true;
             else revolt.sponsor = null;
             return { ok: true, accepted: !!accept, ...next };
+        }
+        if (next.type === 'court') {
+            // accept здесь — номер варианта (true/false — первый и последний)
+            if (Court.stale(this, next)) return { ok: true, stale: true, ...next };
+            const done = Court.apply(this, next, accept);
+            if (!done) { this.decisions.unshift(next); return { ok: false, reason: 'Этот вариант недоступен' }; }
+            return { ok: true, summary: done.text, good: done.good, ...next };
         }
         if (next.type === 'event') {
             if (!EVENTS[next.event] || !this.countries[from] || !this.countries[from].alive) return { ok: true, stale: true, ...next };
@@ -1396,7 +1404,7 @@ class GameData {
         const flank = GameData.flankBonus(directions.size);
         const shore = Navy.shoreBonus(this, target, [cc]);
         const attack = this.sidePower(forces, cc, 'baseAttack', target.army) * (1 + flank) * (1 + shore) * Navy.landingFactor(orders)
-            * (1 + Generals.share(this, cc, orders, 'attack'));
+            * (1 + Generals.share(this, cc, orders, 'attack') + Ruler.bonus(this, cc, 'attack'));
         const needed = this.defensePower(target, forces) * RULES.ATTACK_ADVANTAGE;
         return { attack, needed, ratio: attack / Math.max(1, needed), directions: directions.size, flank, shore };
     }
@@ -1438,7 +1446,7 @@ class GameData {
         let powerAtt = 0;
         const led = (cc, key) => Generals.share(this, cc, sources.filter(s => s.country === cc).map(s => ({ from: s.region.id, forces: s.sent })), key);
         for (const cc of coalition) {
-            powerOf[cc] = this.sidePower(byCountry[cc], cc, 'baseAttack', defForces) * (1 + led(cc, 'attack'));
+            powerOf[cc] = this.sidePower(byCountry[cc], cc, 'baseAttack', defForces) * (1 + led(cc, 'attack') + Ruler.bonus(this, cc, 'attack'));
             powerAtt += powerOf[cc];
         }
         const joint = coalition.length > 1;
@@ -1593,7 +1601,7 @@ class GameData {
         if (this.countries[target.owner].capital === target.id) power *= 1 + RULES.CAPITAL_DEFENSE;
         power *= 0.7 + 0.3 * target.loyalty;
         power *= Council.peacekeeping(this, target);
-        power *= 1 + Generals.bonus(this, target.owner, target.id, 'defense');
+        power *= 1 + Generals.bonus(this, target.owner, target.id, 'defense') + Ruler.bonus(this, target.owner, 'defense');
         power *= Seasons.defense(this, target);
         return power;
     }
@@ -1722,7 +1730,7 @@ class GameData {
         for (const g of this.garrisonsOf(countryId)) upkeep += this.armyUpkeep(g.army);
         upkeep += Nuclear.upkeep(this, countryId);
         const cycle = Economy.cycle(this);
-        tax *= Economy.taxFactor(country) * Tech.factor(country, 'tax') * Grand.factor(this, countryId, 'tax') * cycle.tax
+        tax *= (1 + Ruler.bonus(this, countryId, 'tax')) * Economy.taxFactor(country) * Tech.factor(country, 'tax') * Grand.factor(this, countryId, 'tax') * cycle.tax
             * (Unrest.civilWar(this, countryId) ? REVOLT.CIVIL_TAX : 1);
         const trade = Economy.projectTrade(this, countryId);
         // торговые договоры: продаём дороже, покупаем дешевле
@@ -1786,6 +1794,9 @@ class GameData {
 
     hireGeneral(trait, regionId, countryId = this.playerCountry) { return Generals.hire(this, countryId, trait, regionId); }
     assignGeneral(id, regionId, countryId = this.playerCountry) { return Generals.assign(this, countryId, id, regionId); }
+    // правитель: знакомство в начале партии и дела при дворе
+    setupRuler(plan, countryId = this.playerCountry) { return Ruler.setup(this, countryId, plan || {}); }
+    courtAction(kind, id = null, countryId = this.playerCountry) { return Ruler.action(this, countryId, kind, id); }
     dismissGeneral(id, countryId = this.playerCountry) { return Generals.dismiss(this, countryId, id); }
     queueOp(regionId, kind, countryId = this.playerCountry) { return Ops.queue(this, countryId, regionId, kind); }
     cancelOp(regionId, countryId = this.playerCountry) { return Ops.cancel(this, countryId, regionId); }
@@ -1838,6 +1849,7 @@ class GameData {
         Shipping.endTurn(this, events);
         Navy.endTurn(this, events);
         Generals.endTurn(this);
+        Ruler.endTurn(this, events);
         Seasons.news(this, events);
 
         for (const country of Object.values(this.countries)) {
@@ -1888,7 +1900,7 @@ class GameData {
         for (const region of Object.values(this.regions)) {
             const country = this.countries[region.owner];
             const occupied = region.owner !== region.originalOwner;
-            const target = Math.min(1, Math.max(0.2, (occupied ? 0.8 : 1) + POLICIES[country.policy].loyalty + INFRA.LOYALTY * (region.development.infra || 0) + Grand.sum(this, region.owner, 'loyalty')
+            const target = Math.min(1, Math.max(0.2, (occupied ? 0.8 : 1) + POLICIES[country.policy].loyalty + INFRA.LOYALTY * (region.development.infra || 0) + Grand.sum(this, region.owner, 'loyalty') + Ruler.bonus(this, region.owner, 'loyalty')
                 - GameData.taxPenalty(country.taxRate) - Economy.loyaltyPenalty(country)));
             if (region.loyalty < target) region.loyalty = Math.min(target, region.loyalty + 0.05);
             else if (region.loyalty > target) region.loyalty = Math.max(target, region.loyalty - 0.03);
@@ -2083,6 +2095,7 @@ class GameData {
             credit: Credit.serialize(this),
             grand: Grand.serialize(this),
             generals: Generals.serialize(this),
+            rulers: Ruler.serialize(this),
             ops: Ops.serialize(this),
             embargo: Embargo.serialize(this),
             shipping: Shipping.serialize(this),
@@ -2160,7 +2173,7 @@ class GameData {
         const pair = key => typeof key === 'string' && key.split('|').length === 2 && key.split('|').every(cc => CountriesDB[cc]);
         if (!Array.isArray(save.wars) || save.wars.some(x => !Array.isArray(x) || !pair(x[0]) || !count(x[1]?.start) || !CountriesDB[x[1]?.attacker])) fail();
         if (!Array.isArray(save.truces) || save.truces.some(x => !Array.isArray(x) || !pair(x[0]) || !count(x[1]))) fail();
-        const decisionsOk = list => Array.isArray(list) && list.every(x => x && GameData.DECISIONS.includes(x.type) && CountriesDB[x.from] && (x.type !== 'event' || Events.validDecision(x)) && (x.type !== 'rebels' || !!RegionsDB[x.region]) && (x.type !== 'trade' || Trade.validDecision(x)) && (x.type !== 'council' || !!COUNCIL_KINDS[x.kind]));
+        const decisionsOk = list => Array.isArray(list) && list.every(x => x && GameData.DECISIONS.includes(x.type) && CountriesDB[x.from] && (x.type !== 'event' || Events.validDecision(x)) && (x.type !== 'court' || Court.validDecision(x)) && (x.type !== 'rebels' || !!RegionsDB[x.region]) && (x.type !== 'trade' || Trade.validDecision(x)) && (x.type !== 'council' || !!COUNCIL_KINDS[x.kind]));
         if (!decisionsOk(save.decisions)) fail('предложения');
         if (save.goal !== undefined && !GOALS[save.goal]) fail();
         if (save.hotseat !== undefined && (!save.hotseat || !Array.isArray(save.hotseat.done) || !Array.isArray(save.humans) || save.humans.length < 2
@@ -2172,6 +2185,7 @@ class GameData {
         if (save.credit !== undefined && !Credit.valid(save.credit)) fail('займы');
         if (save.grand !== undefined && !Grand.valid(save.grand)) fail('национальные проекты');
         if (save.generals !== undefined && !Generals.valid(save.generals)) fail('генералы');
+        if (save.rulers !== undefined && !Ruler.valid(save.rulers)) fail('правители');
         if (save.ops !== undefined && !Ops.valid(save.ops)) fail('спецоперации');
         if (save.embargo !== undefined && !Embargo.valid(save.embargo)) fail('эмбарго');
         if (save.shipping !== undefined && !Shipping.valid(save.shipping)) fail('проливы');
@@ -2317,6 +2331,7 @@ class GameData {
         if (save.credit) Credit.restore(data, save.credit); else Credit.init(data);
         if (save.grand) Grand.restore(data, save.grand); else Grand.init(data);
         if (save.generals) Generals.restore(data, save.generals); else Generals.init(data);
+        if (save.rulers) Ruler.restore(data, save.rulers);       // иначе — новые, из конструктора
         if (save.ops) Ops.restore(data, save.ops); else Ops.init(data);
         if (save.embargo) Embargo.restore(data, save.embargo); else Embargo.init(data);
         if (save.shipping) Shipping.restore(data, save.shipping); else Shipping.init(data);
@@ -2566,7 +2581,7 @@ class GameData {
 
 // Предложения, которые ждут ответа игрока.
 GameData.DIPLO_OFFERS = ['peace', 'deal', 'pact', 'alliance'];
-GameData.DECISIONS = ['peace', 'deal', 'pact', 'alliance', 'event', 'rebels', 'trade', 'council'];
+GameData.DECISIONS = ['peace', 'deal', 'pact', 'alliance', 'event', 'rebels', 'trade', 'council', 'court'];
 GameData.SEAT_FIELDS = ['missions', 'stats', 'decisions', 'history', 'campaign'];
 // Команды игрока → номер аргумента со страной (−1 — страна не указывается).
 GameData.COMMANDS = {
@@ -2576,6 +2591,6 @@ GameData.COMMANDS = {
     declareWar: 0, proposePeace: -1, diplomacyAction: -1, answerDecision: -1,
     nuclearBuild: 1, nuclearCancel: 0, nuclearStrike: 2,
     claimMission: -1, skipMission: -1, transfer: -1, cedeRegion: -1, borrow: 1, repay: 1, issueBonds: 1, takeImf: 0, setStraitPolicy: 3, setStraitHostile: 2, setStraitRule: 3, buildShips: 4, cancelShips: 1, moveFleet: 3, cancelFleetMove: 2, seaRecon: 1, cancelSeaRecon: 1, startGrand: 1, stopGrand: 1,
-    hireGeneral: 2, assignGeneral: 2, dismissGeneral: 1, queueOp: 2, cancelOp: 1, imposeEmbargo: 1, liftEmbargo: 1,
+    hireGeneral: 2, assignGeneral: 2, dismissGeneral: 1, setupRuler: 1, courtAction: 2, queueOp: 2, cancelOp: 1, imposeEmbargo: 1, liftEmbargo: 1,
      suppressRevolt: -1, appeaseRevolt: -1, proposeTrade: -1, giveTroops: 3, planOperation: -1,
 };
