@@ -20,6 +20,9 @@ const NAME_TO_CC = {
     'N. Cyprus': 'CY',
     'Indian Ocean Ter.': 'AU',
     'Siachen Glacier': 'IN',
+    // только в 1:10m
+    'Dhekelia': 'CY', 'Akrotiri': 'CY', 'Cyprus U.N. Buffer Zone': 'CY',
+    'USNB Guantanamo Bay': 'CU', 'Baikonur': 'KZ',
 };
 
 // Мелкие острова убираем с карты: на ней они — пылинки, по которым не
@@ -27,11 +30,11 @@ const NAME_TO_CC = {
 // маленьким он ни был, — иначе исчезли бы островные государства.
 const ISLAND_MIN_KM2 = 2500;
 
-function dropSmallIslands(mp) {
+function dropSmallIslands(mp, minKm2 = ISLAND_MIN_KM2) {
     if (mp.length <= 1) return mp;
     const areas = mp.map(poly => G.areaKm2([poly], 48));
     const largest = areas.indexOf(Math.max(...areas));
-    return mp.filter((_, i) => i === largest || areas[i] >= ISLAND_MIN_KM2);
+    return mp.filter((_, i) => i === largest || areas[i] >= minKm2);
 }
 
 // Территории без постоянного населения: всегда одна область, вне игры.
@@ -124,8 +127,10 @@ function geometryToMulti(geom) {
     return out;
 }
 
-function load() {
-    const world = require('world-atlas/countries-50m.json');
+// scale: '50m' — карта игры, '10m' — подробный слой (build_details.js);
+// islandKm2 — острова мельче этого не нужны.
+function load(scale = '50m', islandKm2 = ISLAND_MIN_KM2, crimea = false) {
+    const world = require(`world-atlas/countries-${scale}.json`);
     const fc = topojson.feature(world, world.objects.countries);
 
     const byNum = new Map();
@@ -138,7 +143,7 @@ function load() {
             const rec = byNum.get(String(f.id).padStart(3, '0'));
             cc = rec && rec.cca2;
         }
-        if (!cc) continue;
+        if (!cc) { if (process.env.MAP_REPORT) console.log('  без страны:', f.id, f.properties.name); continue; }
         const mp = geometryToMulti(f.geometry);
         if (!mp.length) continue;
         if (!parts.has(cc)) parts.set(cc, []);
@@ -149,7 +154,7 @@ function load() {
     const out = [];
     for (const [cc, list] of parts) {
         let mp = list.length === 1 ? list[0] : pc.union(...list);
-        mp = dropSmallIslands(clipToView(mp));
+        mp = dropSmallIslands(clipToView(mp), islandKm2);
         if (!mp.length) continue;
         const meta = worldCountries.find(c => c.cca2 === cc);
         out.push({
@@ -166,7 +171,30 @@ function load() {
         });
     }
     out.sort((a, b) => a.cc.localeCompare(b.cc));
+    if (crimea) reassignCrimea(out, true);
     return out;
+}
+
+// Natural Earth относит Крым к России; исходная карта игры — к Украине.
+// Сохраняем прежнее состояние игрового мира.
+function reassignCrimea(countries, quiet = false) {
+    const ru = countries.find(c => c.cc === 'RU');
+    const ua = countries.find(c => c.cc === 'UA');
+    if (!ru || !ua) return;
+    const box = [[
+        [G.lonToX(32.0), G.latToY(46.25)], [G.lonToX(36.60), G.latToY(46.25)],
+        [G.lonToX(36.60), G.latToY(44.30)], [G.lonToX(32.0), G.latToY(44.30)],
+        [G.lonToX(32.0), G.latToY(46.25)],
+    ]];
+    let crimea;
+    try { crimea = pc.intersection(ru.mp, [box]); } catch (e) { return; }
+    if (!crimea.length) return;
+    const moved = G.areaKm2(crimea);
+    ru.mp = pc.difference(ru.mp, [box]);
+    ua.mp = pc.union(ua.mp, crimea);
+    ru.drawnAreaKm2 = G.areaKm2(ru.mp);
+    ua.drawnAreaKm2 = G.areaKm2(ua.mp);
+    if (!quiet) console.log(`  Крым (${Math.round(moved)} км²) отнесён к Украине, как на исходной карте.`);
 }
 
 function clipToView(mp) {
@@ -201,4 +229,4 @@ function countryPopulations() {
     return m;
 }
 
-module.exports = { load, geometryToMulti, clipToView, dropSmallIslands, VIEW, LAT_MIN, LAT_MAX, UNINHABITED };
+module.exports = { load, reassignCrimea, geometryToMulti, clipToView, dropSmallIslands, VIEW, LAT_MIN, LAT_MAX, UNINHABITED };
