@@ -184,12 +184,26 @@ class MapDetail {
         for (const c of this.focused || []) c.classList.remove('focused');
         this.focused = [];
         cancelAnimationFrame(this.frame);
-        const old = this.group;
-        this.group = null;
+        const old = [this.group, this.frameGroup].filter(Boolean);
+        this.group = this.frameGroup = null;
         this.towns = [];
-        if (!old) return;
-        old.classList.add('leaving');
-        setTimeout(() => old.remove(), 260);
+        for (const g of old) g.classList.add('leaving');
+        if (old.length) setTimeout(() => { for (const g of old) g.remove(); }, 260);
+    }
+
+    // Рамка выбранной области: лежит выше дорог и государственных границ,
+    // чтобы граница всегда читалась первой.
+    addFrame(d) {
+        const g = this.frameGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        g.setAttribute('class', 'region-frame');
+        for (const cls of ['f-casing', 'f-line']) this.path(cls, d, g).setAttribute('pathLength', '1');
+        this.map.frameLayer.appendChild(g);
+        return g;
+    }
+
+    // контур области сменился на точный или обычный — рамка следом
+    reshape(d) {
+        if (this.frameGroup) for (const p of this.frameGroup.querySelectorAll('.f-casing, .f-line')) p.setAttribute('d', d);
     }
 
     open(id) {
@@ -204,9 +218,7 @@ class MapDetail {
         layer('d-lake', info.l);
         layer('d-rail', info.t);
         layer('d-rail ties', info.t);
-        layer('d-road casing', info.s);
         layer('d-road', info.s);
-        layer('d-main casing', info.m);
         layer('d-main', info.m);
         this.map.detailLayer.appendChild(g);
 
@@ -219,9 +231,11 @@ class MapDetail {
         const wide = box.bw > 200;      // Чукотка: по обе стороны линии перемены дат
         const reach = wide ? box.lr * 6 : Math.max(...[[box.bx, box.by], [box.bx + box.bw, box.by], [box.bx, box.by + box.bh], [box.bx + box.bw, box.by + box.bh]].map(([x, y]) => Math.hypot(x - from.x, y - from.y)));
         const calm = !MapDetail.animated();
+        // рамка, а в той же группе над ней — посёлки и аэропорты с подписями
+        const frame = this.addFrame(this.hi.has(id) ? info.p : box.path);
 
         for (const [x, y, name] of info.a || []) {
-            const mark = this.mark('airport', x, y, g, '<circle r="7"/><text y="0.5">✈</text>');
+            const mark = this.mark('airport', x, y, frame, '<circle r="7"/><text y="0.5">✈</text>');
             if (name) mark.insertAdjacentHTML('afterbegin', `<title>${name}</title>`);
             this.towns.push({ kind: 'airport', x, y, mark, el: mark });
         }
@@ -229,7 +243,7 @@ class MapDetail {
         const near = (x, y, name) => known.some(c => c.name === name || Math.hypot(c.x - x, c.y - y) < 0.06);
         for (const [name, x, y, population] of info.c || []) {
             if (near(x, y, name)) continue;
-            const mark = this.mark('town', x, y, g, '<circle r="2.2"/>');
+            const mark = this.mark('town', x, y, frame, '<circle r="2.2"/>');
             const label = document.createElementNS(ns, 'text');
             label.setAttribute('class', 'city-label town-label right crowded');
             label.textContent = name;
@@ -241,8 +255,7 @@ class MapDetail {
         if (calm) return;
 
         // контур пробегает по границе, круг раскрывает содержимое от главного города
-        const outline = this.path('d-outline', this.hi.has(id) ? info.p : box.path, g);
-        outline.setAttribute('pathLength', '1');
+        frame.classList.add('running');
         const clip = document.createElementNS(ns, 'clipPath');
         clip.id = `reveal-${id}`;
         const hole = document.createElementNS(ns, 'circle');
@@ -264,7 +277,7 @@ class MapDetail {
             body.removeAttribute('clip-path');
             clip.remove();
             wave.remove();
-            setTimeout(() => outline.remove(), 400);
+            frame.classList.remove('running');
         };
         this.frame = requestAnimationFrame(step);
     }
