@@ -96,6 +96,7 @@ class MapEngine {
         this.terrainLayer = g('layer-terrain');   // подробности видимых областей
         this.detailLayer = g('layer-detail');     // выбранная область: дороги, застройка
         this.borderLayer = g('layer-borders');
+        this.frameLayer = g('layer-frame');       // рамка выбранной области — поверх дорог и границ
         this.falloutLayer = g('layer-fallout');   // штриховка заражённых областей
         this.cityLayer = g('layer-cities');
         this.regionLabelLayer = g('layer-region-labels');
@@ -1435,6 +1436,7 @@ class MapEngine {
     // Сменить контур области (обычный ↔ точный) вместе со штриховкой заражения.
     setShape(id, d) {
         this.paths.get(id).setAttribute('d', d);
+        if (this.detail && this.detail.shown === id) this.detail.reshape(d);
         const hatch = this.falloutKey && this.falloutLayer.querySelector(`.fallout-hatch[data-region="${id}"]`);
         if (hatch) hatch.setAttribute('d', d);
     }

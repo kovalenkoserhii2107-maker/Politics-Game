@@ -91,7 +91,9 @@
 }
 #layer-borders path.on { display: inline; }
 #world-map.regional-view #layer-borders path { stroke-width: calc(var(--sw) * 2.2); }
-#world-map.detailed #layer-borders path { stroke-width: calc(var(--sw) * 3); stroke: rgba(8, 9, 11, 0.9); }
+#world-map.detailed #layer-borders path { stroke-width: calc(var(--sw) * 4); stroke: #08090b; }
+/* границы областей — заметнее дорог и рек */
+#world-map.detailed .region:not(.selected-region):not(.move-target):not(.attack-target) { stroke: rgba(8, 9, 11, 0.8) !important; stroke-width: calc(var(--sw) * 1.8); }
 
 /* проливы: значок постоянного размера, нажимается */
 #layer-straits { pointer-events: none; }
@@ -151,10 +153,10 @@
 #world-map.global-view .w-river, #world-map.detailed #layer-water { display: none; }
 
 /* --- вблизи: реки, озёра, застройка, трассы видимых областей --- */
-.t-urban { fill: rgba(255, 255, 255, 0.16); stroke: none; }
-.t-river { fill: none; stroke: rgba(150, 200, 255, 0.55); stroke-width: calc(var(--sw) * 1.1); stroke-linecap: round; stroke-linejoin: round; }
+.t-urban { fill: rgba(255, 255, 255, 0.12); stroke: none; }
+.t-river { fill: none; stroke: rgba(150, 200, 255, 0.34); stroke-width: calc(var(--sw) * 0.9); stroke-linecap: round; stroke-linejoin: round; }
 .t-lake { fill: #0e1219; stroke: rgba(127, 178, 255, 0.45); stroke-width: calc(var(--sw) * 0.8); }
-.t-road { fill: none; stroke: rgba(255, 236, 196, 0.3); stroke-width: calc(var(--sw) * 1); stroke-linejoin: round; }
+.t-road { fill: none; stroke: rgba(255, 236, 196, 0.15); stroke-width: calc(var(--sw) * 0.8); stroke-linejoin: round; }
 .terrain { animation: label-in 0.45s ease-out; }
 
 /* --- выбранная область --- */
@@ -162,18 +164,24 @@
 .region-detail.leaving { opacity: 0; }
 #world-map.global-view #layer-detail { display: none; }
 .region-detail path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.region-detail .d-urban { fill: rgba(255, 244, 214, 0.42); stroke: rgba(255, 244, 214, 0.85); stroke-width: calc(var(--sw) * 0.8); }
-.region-detail .d-river { stroke: #8cc8ff; stroke-width: calc(var(--sw) * 1.6); }
-.region-detail .d-lake { fill: #0e1a2b; stroke: #8cc8ff; stroke-width: calc(var(--sw) * 0.9); }
-.region-detail .d-rail { stroke: rgba(12, 14, 18, 0.75); stroke-width: calc(var(--sw) * 1.1); }
-.region-detail .d-rail.ties { stroke-width: calc(var(--sw) * 3.6); stroke-linecap: butt; stroke-dasharray: calc(var(--sw) * 1) calc(var(--sw) * 7); }
-.region-detail .d-road { stroke: #f3f0e8; stroke-width: calc(var(--sw) * 1.2); }
-.region-detail .d-road.casing { stroke: rgba(10, 11, 13, 0.55); stroke-width: calc(var(--sw) * 2.8); }
-.region-detail .d-main { stroke: #ffcf6b; stroke-width: calc(var(--sw) * 2.3); }
-.region-detail .d-main.casing { stroke: rgba(60, 34, 0, 0.8); stroke-width: calc(var(--sw) * 4.2); }
-.region-detail .d-outline { stroke: #fff; stroke-width: calc(var(--sw) * 4); stroke-dasharray: 1; animation: outline-run 1s ease-in-out forwards; }
+.region-detail .d-urban { fill: rgba(255, 244, 214, 0.3); stroke: rgba(255, 244, 214, 0.6); stroke-width: calc(var(--sw) * 0.8); }
+.region-detail .d-river { stroke: rgba(140, 200, 255, 0.6); stroke-width: calc(var(--sw) * 1.2); }
+.region-detail .d-lake { fill: #0e1a2b; stroke: rgba(140, 200, 255, 0.6); stroke-width: calc(var(--sw) * 0.9); }
+.region-detail .d-rail { stroke: rgba(12, 14, 18, 0.45); stroke-width: calc(var(--sw) * 0.9); }
+.region-detail .d-rail.ties { stroke-width: calc(var(--sw) * 3); stroke-linecap: butt; stroke-dasharray: calc(var(--sw) * 1) calc(var(--sw) * 7); }
+.region-detail .d-road { stroke: rgba(243, 240, 232, 0.36); stroke-width: calc(var(--sw) * 0.9); }
+.region-detail .d-main { stroke: rgba(255, 214, 130, 0.62); stroke-width: calc(var(--sw) * 1.5); }
 .region-detail .d-wave { fill: none; stroke: #fff; stroke-width: calc(var(--sw) * 2); }
-@keyframes outline-run { 0% { stroke-dashoffset: 1; } 75% { stroke-dashoffset: 0; opacity: 0.9; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+/* рамка выбранной области — самая яркая линия на карте */
+#layer-frame { pointer-events: none; }
+.region-frame { transition: opacity 0.24s; }
+.region-frame.leaving { opacity: 0; }
+.region-frame path { fill: none; stroke-linejoin: round; }
+.region-frame .f-casing { stroke: rgba(8, 9, 11, 0.85); stroke-width: calc(var(--sw) * 5.4); }
+.region-frame .f-line { stroke: #fff; stroke-width: calc(var(--sw) * 2.8); }
+.region-frame.running path { stroke-dasharray: 1; animation: outline-run 0.9s ease-in-out backwards; }
+@keyframes outline-run { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+#world-map.global-view #layer-frame { display: none; }
 .d-mark { animation: mark-in 0.4s cubic-bezier(0.3, 1.6, 0.5, 1) backwards; }
 @keyframes mark-in { from { opacity: 0; transform: scale(0); } to { opacity: 1; transform: none; } }
 .d-mark.town circle { fill: #f3f0e8; stroke: rgba(10, 11, 13, 0.8); stroke-width: 1; }
@@ -190,11 +198,12 @@
 
 /* область на экране небольшая — линии тоньше, чтобы не слипались */
 #world-map.sparse .t-road { display: none; }
-#world-map.dense .region-detail .d-main { stroke-width: calc(var(--sw) * 1.6); }
-#world-map.dense .region-detail .d-main.casing { stroke-width: calc(var(--sw) * 2.8); }
-#world-map.dense .region-detail .d-road { stroke-width: calc(var(--sw) * 0.8); stroke: rgba(243, 240, 232, 0.8); }
-#world-map.dense .region-detail .d-road.casing { display: none; }
+#world-map.dense .region-detail .d-main { stroke-width: calc(var(--sw) * 1.2); }
+#world-map.dense .region-detail .d-road { stroke-width: calc(var(--sw) * 0.7); }
 #world-map.dense .region-detail .d-rail.ties { display: none; }
-#world-map.dense .region-detail .d-rail { stroke-width: calc(var(--sw) * 0.7); stroke: rgba(12, 14, 18, 0.55); }
+#world-map.dense .region-detail .d-rail { stroke-width: calc(var(--sw) * 0.6); }
 #world-map.dense .region-detail .d-river { stroke-width: calc(var(--sw) * 1.2); }
-#world-map.dense .region-detail .d-outline { stroke-width: calc(var(--sw) * 3); }
+#world-map.dense 
+/* мелкие острова и фьорды не должны слипаться в белое пятно */
+#world-map.dense .region-frame .f-casing { stroke-width: calc(var(--sw) * 3.8); }
+#world-map.dense .region-frame .f-line { stroke-width: calc(var(--sw) * 1.8); }
