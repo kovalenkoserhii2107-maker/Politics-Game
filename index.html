@@ -544,6 +544,7 @@ body { overscroll-behavior: none; }
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap">
 <link rel="stylesheet" href="css/campaign.css?v=fe17f3ba7c">
 <link rel="stylesheet" href="css/theme.css?v=d150d25ee1">
+<link rel="stylesheet" href="css/ruler.css?v=7f95cb5217">
 <link rel="stylesheet" href="css/map.css?v=be634ddaf7">
 <link rel="stylesheet" href="css/start.css?v=3c5d3289f1">
 </head>
@@ -797,6 +798,7 @@ body { overscroll-behavior: none; }
                 <button class="close-btn" id="close-gov-btn">✕</button>
             </div>
             <div class="modal-body">
+                <button class="gov-diplo" type="button" data-action="open-ruler">👑 Правитель, двор и семья<span id="gov-ruler-note"></span></button>
                 <button class="gov-diplo" type="button" data-action="open-diplo">🤝 Дипломатия, союзы и войны<span id="gov-war-note"></span></button>
                 <button class="gov-diplo" type="button" data-action="open-generals">🎖️ Генералы<span id="gov-general-note"></span></button>
                 <button class="gov-diplo" type="button" data-action="open-grand">🚀 Национальные проекты<span id="gov-grand-note"></span></button>
@@ -929,6 +931,27 @@ body { overscroll-behavior: none; }
                 <button id="decision-accept">Да</button>
             </div>
             <button id="decision-alt" class="btn-back decision-alt" hidden></button>
+        </div>
+    </div>
+
+    <!-- ПРАВИТЕЛЬ: знакомство, двор, сцены -->
+    <div id="setup-modal" class="modal ui-element" role="dialog" aria-modal="true" aria-labelledby="setup-title">
+        <div class="modal-content">
+            <div class="modal-header"><h2 id="setup-title">Вы у власти · <span id="setup-country"></span></h2></div>
+            <div class="modal-body" id="setup-body"></div>
+            <button type="button" id="setup-go">Принести присягу</button>
+        </div>
+    </div>
+    <div id="ruler-modal" class="modal ui-element" role="dialog" aria-modal="true" aria-labelledby="ruler-title">
+        <div class="modal-content">
+            <div class="modal-header"><h2 id="ruler-title">👑 Правитель и двор</h2><button class="close-btn" id="close-ruler-btn" aria-label="Закрыть">✕</button></div>
+            <div class="modal-body" id="ruler-content"></div>
+        </div>
+    </div>
+    <div id="scene-modal" class="modal ui-element" role="dialog" aria-modal="true" aria-labelledby="scene-title">
+        <div class="modal-content">
+            <div class="modal-header"><h2 id="scene-title"></h2></div>
+            <div class="modal-body" id="scene-content" aria-live="polite"></div>
         </div>
     </div>
 
@@ -1079,6 +1102,9 @@ body { overscroll-behavior: none; }
 <script src="js/Missions.js?v=fe83f7c237"></script>
 <script src="js/Score.js?v=d23c54cb44"></script>
 <script src="js/Events.js?v=57ad1f5d70"></script>
+<script src="js/People.js?v=4a693d3e38"></script>
+<script src="js/Ruler.js?v=8c0ccc4f07"></script>
+<script src="js/Court.js?v=257e8290a2"></script>
 <script src="js/Unrest.js?v=b5555c4884"></script>
 <script src="js/Trade.js?v=8f3185be41"></script>
 <script src="js/Council.js?v=f5ddde9199"></script>
@@ -1095,16 +1121,17 @@ body { overscroll-behavior: none; }
 <script src="js/Charts.js?v=8d11b491e8"></script>
 <script src="js/Finance.js?v=81e06eb1d8"></script>
 <script src="js/FleetUI.js?v=fbbafbefdd"></script>
-<script src="js/GameData.js?v=220b8467df"></script>
+<script src="js/GameData.js?v=ef2fe06661"></script>
 <script src="js/AI.js?v=5afff62664"></script>
 <script src="js/MapDetail.js?v=3d1b892d63"></script>
 <script src="js/MapEngine.js?v=e177dea404"></script>
 <script src="js/Herald.js?v=7193ecf5cd"></script>
 <script src="js/Replay.js?v=ac2fc24f18"></script>
-<script src="js/Nav.js?v=301d5c1aa4"></script>
-<script src="js/UIManager.js?v=a501be0349"></script>
-<script src="js/GameLoop.js?v=7426841163"></script>
+<script src="js/RulerUI.js?v=1b590cae5f"></script>
+<script src="js/Nav.js?v=94f63e9d67"></script>
+<script src="js/UIManager.js?v=adfc2c7183"></script>
+<script src="js/GameLoop.js?v=1a874220a6"></script>
 <script src="js/Tutorial.js?v=1470f7dcbf"></script>
-<script src="js/main.js?v=0f18108590"></script>
+<script src="js/main.js?v=1fae6db87e"></script>
 </body>
 </html>

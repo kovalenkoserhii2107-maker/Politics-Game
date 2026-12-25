@@ -274,6 +274,7 @@ class GameLoop {
         Council.convene(d, events);
         const diplomacy = d.gameOver ? [] : this.ai.diplomacy();
         Events.roll(d, diplomacy);
+        Court.roll(d, diplomacy);
         const shared = [...events, ...diplomacy, ...d.takeDiploEvents()];
 
         const reports = {};
@@ -415,6 +416,17 @@ class GameLoop {
             });
             return;
         }
+        if (next.type === 'court') {
+            if (Court.stale(d, next)) { d.act('answerDecision', false); this.afterSummary(); return; }
+            this.ui.showScene(Court.describe(d, next), choice => {
+                const result = d.act('answerDecision', choice);
+                if (this.map) this.map.refreshColors();
+                this.updateTopBarUI();
+                SaveGame.save(d);
+                return result;
+            }, () => this.afterDecision());
+            return;
+        }
         if (next.type === 'event') {
             const ev = Events.describe(d, next);
             this.ui.showDecision({ ...ev, onAccept: () => finish(true), onDecline: () => finish(false) });
@@ -513,6 +525,8 @@ class GameLoop {
         const grand = Grand.peek(this.data, player.id);
         document.getElementById('gov-grand-note').textContent = grand && grand.now.length ? ` · идёт: ${grand.now.map(p => GRAND[p.id].icon).join(' ')}` : '';
         const generals = Generals.list(this.data, player.id).length;
+        const ruler = Ruler.of(this.data, player.id);
+        document.getElementById('gov-ruler-note').textContent = ruler ? ` · авторитет ${ruler.authority}` : '';
         document.getElementById('gov-general-note').textContent = ` · ${generals}/${GENERALS.MAX}`;
         document.dispatchEvent(new CustomEvent('stateShown'));
         const note = document.getElementById('gov-war-note');
