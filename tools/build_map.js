@@ -1099,7 +1099,7 @@ function writeOutput(countries, regions, perCountry, neighbors, cityIndex) {
         const n = (perCountry[c.cc] || []).length;
         s += `  '${c.cc}': { name: ${q(c.name)}, color: '${palette[c.cc]}', regions: ${n},`
            + ` area: ${Math.round(c.areaKm2)}, population: ${c.population || 0},`
-           + ` playable: ${!c.uninhabited && !!c.sovereign && n > 0}, gdp: ${GDP[c.cc] || 0},`
+           + ` playable: ${!c.uninhabited && n > 0}, gdp: ${GDP[c.cc] || 0},`
            + ` money: 2000000, influence: 50, taxRate: 0.05 },\n`;
     }
     s += '};\n\nif (typeof module !== \'undefined\' && module.exports) module.exports = { CountriesDB };\n';

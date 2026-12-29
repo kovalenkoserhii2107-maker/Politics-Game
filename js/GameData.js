@@ -104,6 +104,7 @@ class GameData {
         // кто уже закончил этот ход
         this.hotseat = options.hotseat && this.humans.length > 1 ? { done: [] } : null;
         this.seats = {};
+        this.former = {};           // страны, за которые игрок играл раньше: их задания и журнал
         for (const cc of this.humans.slice(1)) this.seats[cc] = GameData.emptySeat();
         this.build();
         Ruler.init(this);           // правители людей: имя, двор, семья
@@ -128,6 +129,47 @@ class GameData {
     static emptySeat() {
         return { missions: [], stats: {}, decisions: [], history: [],
             campaign: { budget: false, investment: false, recruited: false, diplomacy: false, conquest: false } };
+    }
+
+    // --- продолжить за другую страну -----------------------------------------
+    // Только в одиночной игре. Прежняя страна достаётся компьютеру вместе со
+    // своим правителем, договорами и уже отданными приказами; её задания и
+    // журнал ждут в former — вдруг игрок вернётся.
+    canSwitchTo(cc) {
+        const c = this.countries[cc];
+        if (this.gameOver || this.multiplayer || this.hotseat || this.net) return { ok: false, reason: 'Сменить страну можно только в одиночной игре' };
+        if (!c || !c.playable || !c.alive || !this.regionsByCountry[cc].length || cc === this.playerCountry) return { ok: false, reason: 'За эту страну играть нельзя' };
+        if (this.decisions.length) return { ok: false, reason: 'Сначала ответьте на предложение' };
+        return { ok: true };
+    }
+
+    switchCountry(cc) {
+        const check = this.canSwitchTo(cc);
+        if (!check.ok) return check;
+        const old = this.playerCountry, seat = {};
+        for (const key of GameData.SEAT_FIELDS) seat[key] = this[key];
+        this.former[old] = seat;
+        Object.assign(this, GameData.emptySeat(), this.former[cc] || {});
+        delete this.former[cc];
+        this.playerCountry = cc;
+        this.humans = [cc];
+        // режим бога переходит к новой стране, у прежней казна снова обычная
+        if (this.cheatMode) {
+            this.countries[old].money = Math.min(this.countries[old].money, Math.round(this.countryBalance(old).tax * 10));
+            this.countries[cc].money = RULES.CHEAT_MONEY;
+        }
+        Ruler.takeOver(this, cc);
+        Council.newVoter(this, old, cc);
+        Score.follow(this, cc);
+        Missions.update(this);
+        return { ok: true, from: old };
+    }
+
+    // «за кого»: Украина → Украину, Северная Корея → Северную Корею
+    static accusative(name) {
+        if (name === 'Соединённые Штаты Америки') return 'США';
+        return name.split(/([ -])/).map(w => (['Никарагуа', 'Папуа', 'Коста', 'Буркина'].includes(w) ? w
+            : w === 'Острова' || w === 'острова' ? w : w.replace(/ая$/, 'ую').replace(/я$/, 'ю').replace(/а$/, 'у'))).join('');
     }
 
     isHuman(cc) { return this.humans.includes(cc); }
@@ -1688,19 +1730,6 @@ class GameData {
         return { ok: true };
     }
 
-    integrateTerritory(regionId) {
-        const region = this.regions[regionId], player = this.countries[this.playerCountry];
-        if (this.gameOver || !region || region.owner === player.id || this.countries[region.owner].playable || !this.isNeighborToPlayer(regionId)) return { ok: false, reason: 'Нужна общая граница с территорией без правительства' };
-        if (player.influence < 10 || player.money < 500000) return { ok: false, reason: 'Нужно $500K и 10 влияния' };
-        const previous = region.owner;
-        player.influence -= 10;
-        player.money -= 500000;
-        this.setOwner(regionId, player.id);
-        region.loyalty = 0.5;
-        if (this.countries[previous].capital === regionId) this.onCapitalLost(previous);
-        return { ok: true };
-    }
-
     campaignProgress(cc = this.playerCountry) {
         const territories = Object.values(this.regions).filter(r => CountriesDB[r.originalOwner].playable);
         const controlled = territories.filter(r => r.owner === cc).length;
@@ -1991,6 +2020,7 @@ class GameData {
             FR: { infantry: 20, tanks: 6, artillery: 5, aviation: 14, antiair: 6 },
             NO: { infantry: 5, tanks: 1, artillery: 1, aviation: 3, antiair: 2 },
             KZ: { infantry: 8, tanks: 3, artillery: 3, aviation: 3, antiair: 3 },
+            TW: { infantry: 17, tanks: 6, artillery: 7, aviation: 14, antiair: 8 },
         };
 
         // Остальным странам — армия по населению с поправкой на богатство
@@ -2107,6 +2137,7 @@ class GameData {
             // первым всегда тот, чьими глазами сохранена партия
             humans: [this.playerCountry, ...this.humans.filter(cc => cc !== this.playerCountry)],
             seats: structuredClone(this.seats),
+            former: structuredClone(this.former),
             winner: this.winner || null,
             wonBy: this.wonBy || undefined,
             goal: this.goal,
@@ -2205,6 +2236,10 @@ class GameData {
             for (const seat of Object.values(seats)) {
                 if (!seat || !Missions.valid(seat.missions, seat.stats) || !decisionsOk(seat.decisions) || !Array.isArray(seat.history) || !seat.campaign) fail('места игроков');
             }
+        }
+        if (save.former !== undefined) {
+            if (!save.former || typeof save.former !== 'object' || !Object.entries(save.former).every(([cc, seat]) => CountriesDB[cc]?.playable && seat
+                && Missions.valid(seat.missions, seat.stats) && decisionsOk(seat.decisions) && Array.isArray(seat.history) && seat.campaign)) fail('прежние страны');
         }
         if (!Array.isArray(save.history) || save.history.some(t => typeof t.date !== 'string' || !Array.isArray(t.logs) || !t.financial || !['income','expense','net'].every(k => finite(t.financial[k])))) fail();
         if (save.projects.some(p => !RegionsDB[p.regionId] || !CountriesDB[p.country] || !DEVELOPMENT[p.kind] || !count(p.remaining) || p.remaining < 1 || !count(p.cost))) fail();
@@ -2343,6 +2378,7 @@ class GameData {
         if (save.missions) { data.missions = structuredClone(save.missions); data.stats = { ...save.stats }; }
         else Missions.refill(data);
         if (save.seats) data.seats = structuredClone(save.seats);
+        if (save.former) data.former = structuredClone(save.former);
         data.winner = save.winner || null;
         data.wonBy = ['home', 'world', 'space'].includes(save.wonBy) ? save.wonBy : undefined;
         // партии до появления счёта: рост считаем с момента загрузки
@@ -2586,7 +2622,7 @@ GameData.SEAT_FIELDS = ['missions', 'stats', 'decisions', 'history', 'campaign']
 // Команды игрока → номер аргумента со страной (−1 — страна не указывается).
 GameData.COMMANDS = {
     queueRecruitment: 3, queueMovement: 3, queueAttack: 3, queueLanding: 3, queueRecon: -1, cancelOwnOrder: -1,
-    disband: 2, invest: 2, cancelProject: 1, integrateTerritory: -1, sendGarrison: 3, recallGarrison: 1,
+    disband: 2, invest: 2, cancelProject: 1, sendGarrison: 3, recallGarrison: 1,
     setTrade: 0, research: 0, startResearch: 0, cancelResearch: 0, setPolicy: 0, setTaxRate: 0,
     declareWar: 0, proposePeace: -1, diplomacyAction: -1, answerDecision: -1,
     nuclearBuild: 1, nuclearCancel: 0, nuclearStrike: 2,

@@ -35,6 +35,8 @@ class Charts {
             used.push(color);
             return {
                 cc, index, color, human,
+                // за кем стали следить посреди партии, у того линия начинается не с начала
+                from: Math.max(0, data.chronicle.turns.findIndex(t => t[1][index][0] > 0)),
                 me: cc === data.playerCountry,
                 name: c.name,
                 who: cc === data.playerCountry ? 'вы' : human ? (names[cc] || 'игрок') : '',
@@ -86,7 +88,7 @@ class Charts {
         const W = Math.max(220, Math.round(width));
         const plotW = W - P.left - P.right, plotH = H - P.top - P.bottom;
         const m = CHART_MEASURES[measure];
-        const values = turns.flatMap(t => t[1].map(row => row[measure]));
+        const values = series.flatMap(s => turns.slice(s.from).map(t => t[1][s.index][measure]));
         let min = Math.min(...values), max = Math.max(...values);
         if (m.zero) min = Math.min(0, min);
         const scale = Charts.ticks(min, max);
@@ -102,7 +104,7 @@ class Charts {
         // сначала компьютер, сверху люди, сверху всех — вы
         const order = [...series].sort((a, b) => (a.human - b.human) || (a.me - b.me));
         const lines = order.map(s => {
-            const d = turns.map((t, i) => `${i ? 'L' : 'M'}${r(x(t[0]))},${r(y(t[1][s.index][measure]))}`).join('');
+            const d = turns.slice(s.from).map((t, i) => `${i ? 'L' : 'M'}${r(x(t[0]))},${r(y(t[1][s.index][measure]))}`).join('');
             return `<path class="ch-line ${s.human ? 'human' : 'ai'}" data-i="${s.index}" d="${d}" stroke="${s.color}"${s.dash ? ` stroke-dasharray="${s.dash}"` : ''}/>`;
         }).join('');
         // подписи — только людям, раздвигаем, чтобы не наезжали
@@ -141,12 +143,12 @@ class Charts {
             // точки ставим по тем же координатам, что и линии
             dots.innerHTML = series.map(s => {
                 const path = svg.querySelector(`.ch-line[data-i="${s.index}"]`);
-                const seg = path ? path.getAttribute('d').split(/[ML]/).filter(Boolean)[i] : null;
+                const seg = path ? path.getAttribute('d').split(/[ML]/).filter(Boolean)[i - s.from] : null;
                 if (!seg) return '';
                 const [dx, dy] = seg.split(',');
                 return `<circle cx="${dx}" cy="${dy}" r="4" fill="${s.color}" class="ch-dot"/>`;
             }).join('');
-            const rows = series.map(s => ({ s, v: t[1][s.index][measure] })).sort((a, b) => b.v - a.v);
+            const rows = series.filter(s => i >= s.from).map(s => ({ s, v: t[1][s.index][measure] })).sort((a, b) => b.v - a.v);
             tip.innerHTML = `<b>Ход ${t[0]}</b>${rows.map(({ s, v }) => `<div class="ch-tip-row"><span class="ch-key" style="background:${s.color}"></span><span class="ch-tip-name">${esc(s.name)}${s.who ? ` <small>${esc(s.who)}</small>` : ''}</span><span class="ch-tip-val">${m.fmt(v)}</span></div>`).join('')}`;
             tip.hidden = false;
             const left = cx + 12 + tip.offsetWidth > box.width ? Math.max(0, cx - 12 - tip.offsetWidth) : cx + 12;

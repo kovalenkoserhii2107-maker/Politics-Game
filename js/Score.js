@@ -180,6 +180,15 @@ class Score {
         Score.record(d);
     }
 
+    // Игрок перешёл к стране, которой нет на графиках: до этого хода по ней нули.
+    static follow(d, cc) {
+        const ch = d.chronicle;
+        if (!ch || ch.countries.includes(cc)) return;
+        ch.countries.push(cc);
+        for (const t of ch.turns) t[1].push([0, 0, 0, 0]);
+        Score.record(d);
+    }
+
     static record(d) {
         if (!d.chronicle) return;
         const row = d.chronicle.countries.map(cc => {

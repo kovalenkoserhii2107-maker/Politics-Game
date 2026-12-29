@@ -63,11 +63,26 @@ class Ruler {
         for (const cc of d.humans) if (d.countries[cc]) d.rulers[cc] = Ruler.create(cc, Math.floor(Math.random() * 4294967296));
     }
 
-    static create(cc, seed) {
+    // Игрок перешёл к другой стране: её правителем становится тот, кто и так
+    // был у власти, — имя и лицо можно сменить в знакомстве. Вернулся в
+    // прежнюю страну — там всё те же люди.
+    static takeOver(d, cc) {
+        let r = Ruler.of(d, cc);
+        if (!r) {
+            const leader = Ruler.leader(d, cc);
+            r = d.rulers[cc] = Ruler.create(cc, Math.floor(Math.random() * 4294967296), leader);
+            r.since = d.turn;
+        }
+        r.lands = -1;
+        r.calm = d.turn;
+        return r;
+    }
+
+    static create(cc, seed, leader = null) {
         const r = { seed: seed >>> 0, next: 1, fresh: true, since: 0, acted: -1, authority: 60, health: 90, heir: null, plot: null, calm: 0, lands: -1, recent: [], line: [] };
         const rnd = () => Ruler.rnd(r);
         const me = People.make(cc, rnd, { age: 38 + Math.floor(rnd() * 18) });
-        r.me = { ...me, origin: Ruler.pick(r, Object.keys(ORIGINS)) };
+        r.me = { ...me, ...(leader || {}), origin: Ruler.pick(r, Object.keys(ORIGINS)) };
         r.court = Object.keys(POSTS).map(post => Ruler.person(cc, r, { post }));
         r.pool = Object.keys(POSTS).map(post => Ruler.person(cc, r, { post }));
         r.family = [];
@@ -126,7 +141,7 @@ class Ruler {
     // Правитель любой страны: у компьютерных стран — вымышленный и всегда один и тот же.
     static leader(d, cc) {
         const r = Ruler.of(d, cc);
-        if (r) return { ...r.me, human: true };
+        if (r) return { ...r.me, human: d.isHuman(cc) };
         if (!Ruler.cache) Ruler.cache = {};
         if (!Ruler.cache[cc]) {
             let s = People.hash('leader' + cc);
