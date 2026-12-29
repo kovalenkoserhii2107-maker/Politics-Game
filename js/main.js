@@ -189,6 +189,7 @@ class GameCore {
             return;
         }
         if (d.gameOver) return;
+        if (action === 'switch-country') { this.askSwitch(btn.dataset.country); return; }
         if (action.startsWith('general-')) { this.generalAction(action, btn); return; }
         if (action === 'op') {
             const id = btn.dataset.region, kind = btn.dataset.key, result = d.act('queueOp', id, kind);
@@ -967,6 +968,42 @@ class GameCore {
         if (document.querySelector('.modal.active')) { this.goLater = regionId; return; }
         if (from && UIManager.WINDOWS[from]) this.setPanelReturn(from);
         this.nav.go('region', regionId);
+    }
+
+    // --- продолжить за другую страну ---------------------------------------------
+    askSwitch(cc) {
+        const d = this.data, check = d.canSwitchTo(cc);
+        if (!check.ok) { this.ui.toast(check.reason); return; }
+        const to = GameData.accusative(d.countries[cc].name), was = d.countries[d.playerCountry].name;
+        this.ui.showDecision({
+            title: `🔄 Продолжить за ${to}?`,
+            text: `${was} перейдёт под управление компьютера. Войны, договоры и отданные приказы останутся в силе.\nВернуться можно так же, пока страна существует.`,
+            accept: 'Да, продолжить', decline: 'Отмена',
+            onAccept: () => this.switchTo(cc), onDecline: () => {},
+        });
+    }
+
+    switchTo(cc) {
+        const d = this.data;
+        const result = d.switchCountry(cc);
+        if (!result.ok) { this.ui.toast(result.reason); return; }
+        if (document.body.classList.contains('coach-on')) document.getElementById('coach-skip').click();
+        this.cancelTargeting();
+        this.ui.closePanel();
+        this.setPanelReturn(null);
+        this.nav.cursor = {};
+        this.loop.lastChanges = null;
+        this.loop.stopReplay();
+        this.map.refreshColors();
+        this.map.createCountryLabels();
+        this.map.drawArmyMarkers();
+        this.map.drawOrders();
+        this.loop.updateTopBarUI();
+        this.ui.updateOrdersPanel(d);
+        this.map.focusCountry(cc);
+        SaveGame.save(d);
+        this.ui.toast(`Теперь вы — ${d.countries[cc].name}`);
+        this.court.setup(() => this.loop.afterSummary());
     }
 
     // Живая реакция карты на приказ. Выключен показ хода — без неё.

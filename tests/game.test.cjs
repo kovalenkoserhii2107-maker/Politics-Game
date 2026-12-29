@@ -2067,3 +2067,22 @@ test('a neglected court plots and strikes, a spared plotter dissolves the plot',
  for(let i=0;i<60&&!struck;i++){for(const p of r.court)p.loyalty=5;Ruler.endTurn(d,[]);d.turn++;struck=d.decisions.some(x=>x.type==='court'&&['coup','poison'].includes(x.scene));}
  assert.ok(struck);d.decisions=[];for(const p of [...r.court,...r.family])p.loyalty=90;Ruler.endTurn(d,[]);assert.equal(r.plot,null);
 });
+test('switching country: the new one is played, the old one goes to the computer, coming back restores the seat',()=>{
+ const {GameData,Ruler,AI,Score,Court}=engine();const d=new GameData('UA',{scenario:'war2024'});d.act('setupRuler',{name:'Тест Правитель',sex:Ruler.of(d,'UA').me.sex,look:5,origin:'spy'});d.act('queueRecruitment','UA-1','infantry',1);
+ const missions=JSON.stringify(d.missions),leader=Ruler.leader(d,'US').name,wars=d.wars.size;d.history=[];
+ for(const bad of ['UA','ZZ',undefined])assert.equal(d.switchCountry(bad).ok,false);
+ assert.equal(d.switchCountry('US').ok,true);assert.equal(d.playerCountry,'US');assert.equal(d.humans.join(),'US');assert.equal(d.isHuman('UA'),false);assert.equal(d.wars.size,wars);
+ assert.equal(Ruler.of(d,'US').me.name,leader,'правит тот же, кого видели в карточке');assert.ok(Ruler.of(d,'US').fresh);assert.equal(Ruler.leader(d,'UA').name,'Тест Правитель');assert.equal(d.missions.length,3);assert.equal(d.orders.recruitment.length,1);
+ assert.ok(d.act('setTaxRate','US',0.1)!==false);
+ const ai=new AI(d);for(let t=0;t<4;t++){ai.planTurn();d.processOrders();d.applyEndOfTurn();d.turn++;d.currentDate.setDate(d.currentDate.getDate()+7);Score.record(d);Court.roll(d,[]);d.decisions=[];}
+ assert.ok(d.chronicle.countries.includes('US'));const back=GameData.restore(JSON.parse(JSON.stringify(d.serialize())));assert.equal(JSON.stringify(back.serialize()),JSON.stringify(d.serialize()));assert.equal(back.playerCountry,'US');
+ const usm=JSON.stringify(back.missions);assert.equal(back.switchCountry('UA').ok,true);assert.equal(Ruler.of(back,'UA').me.name,'Тест Правитель');assert.equal(Ruler.of(back,'UA').fresh,false);assert.ok(JSON.parse(missions).some(m=>back.missions.some(x=>x.text===m.text)));assert.equal(JSON.stringify(back.former.US.missions),usm);assert.equal(back.former.UA,undefined);
+ const bad=JSON.parse(JSON.stringify(back.serialize()));bad.former={US:{}};assert.throws(()=>GameData.restore(bad));
+});
+test('switching country: not in multiplayer, not with an open decision; UN vote and god mode follow the player',()=>{
+ const {GameData,RULES}=engine();assert.equal(new GameData('UA',{humans:['PL']}).switchCountry('US').ok,false);
+ const d=new GameData('UA');d.decisions.push({type:'peace',from:'RU'});assert.equal(d.switchCountry('US').ok,false);d.decisions=[];
+ d.council={kind:'condemn',target:'RU',victim:'UA',against:null,pair:null,turn:d.turn+1,votes:{UA:true}};assert.equal(d.switchCountry('US').ok,true);assert.equal('UA' in d.council.votes,false);assert.ok(d.decisions.some(x=>x.type==='council'));
+ const g=new GameData('UA',{cheat:true});assert.equal(g.switchCountry('US').ok,true);assert.equal(g.countries.US.money,RULES.CHEAT_MONEY);assert.ok(g.countries.UA.money<RULES.CHEAT_MONEY/10);
+ for(const [a,b] of [['Украина','Украину'],['Соединённые Штаты Америки','США'],['Северная Корея','Северную Корею'],['Германия','Германию'],['Коста-Рика','Коста-Рику'],['Никарагуа','Никарагуа'],['Гвинея-Бисау','Гвинею-Бисау'],['Китай','Китай'],['Босния и Герцеговина','Боснию и Герцеговину']])assert.equal(GameData.accusative(a),b);
+});

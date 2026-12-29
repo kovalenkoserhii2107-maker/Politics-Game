@@ -378,6 +378,16 @@ class Council {
         events.push({ type: 'council', ...(council.target && kind.targeted && d.isHuman(council.target) ? { exceptFor: council.target } : {}), message: `🇺🇳 ${body}: на голосовании — ${kind.title(d, council)}. Итог — в следующем отчёте.` });
     }
 
+    // Игрок сменил страну посреди голосования: за прежнюю проголосует
+    // компьютер, новую спросим.
+    static newVoter(d, old, cc) {
+        const c = d.council;
+        if (!c) return;
+        delete c.votes[old];
+        if (cc === c.target && COUNCIL_KINDS[c.kind].targeted) c.votes[cc] = false;
+        else if (Council.canVote(d, cc, c) && d.turn < c.turn) d.decisions.push({ type: 'council', from: c.target || c.against || cc, kind: c.kind });
+    }
+
     static vote(d, cc, yes) {
         const c = d.council;
         if (!c || !d.isHuman(cc) || d.turn >= c.turn || !Council.canVote(d, cc, c)) return false;

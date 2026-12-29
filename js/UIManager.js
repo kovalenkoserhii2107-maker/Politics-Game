@@ -396,6 +396,13 @@ class UIManager {
 
     // В карточке страны дипломатия — главное, она сразу под заголовком;
     // в карточке области — под гарнизоном.
+    // «Продолжить за США» — в карточке чужой страны и её области.
+    switchButton(data, cc) {
+        const c = data.countries[cc];
+        if (data.multiplayer || data.net || data.gameOver || cc === data.playerCountry || !c.playable || !c.alive || !data.regionsByCountry[cc].length) return '';
+        return `<button type="button" class="switch-btn" data-action="switch-country" data-country="${cc}">🔄 Продолжить за ${this.escape(GameData.accusative(c.name))}</button>`;
+    }
+
     placeDiplomacy(top) {
         const block = document.getElementById('diplo-actions');
         const anchor = document.getElementById(top ? 'panel-tags' : 'region-army-container');
@@ -615,6 +622,7 @@ class UIManager {
             Council.taken(data, country.id) ? this.tag(`Захватила: ${Council.regionsWord(Council.taken(data, country.id))}`, 'war') : '',
             Unrest.civilWar(data, country.id) ? this.tag('🔥 Гражданская война', 'war')
                 : Unrest.revoltsOf(data, country.id).length ? this.tag(`🔥 Восстаний: ${Unrest.revoltsOf(data, country.id).length}`, 'war') : '',
+            this.switchButton(data, country.id),
         ].join('');
         this.fillEconomy(data, { countryId: country.id });
 
@@ -665,7 +673,7 @@ class UIManager {
         if (data.revolts[region.id]) tags.push(this.tag('🔥 Восстание', 'war'));
         else if ((region.unrest || 0) >= REVOLT.WARN) tags.push(this.tag(`⚠️ Недовольство ${Math.round(region.unrest * 100)}%`, 'truce'));
         if (isOwner && (region.development.port || 0) > 0 && seas.length) tags.push(`<button class="mini-btn panel-yard" type="button" data-action="open-fleet" data-region="${region.id}">⚓ Верфь · порт ${region.development.port}</button>`);
-        document.getElementById('panel-tags').innerHTML = tags.join('');
+        document.getElementById('panel-tags').innerHTML = tags.join('') + this.switchButton(data, region.owner);
         this.fillEconomy(data, { region });
         this.renderDevelopment(region, data);
 
