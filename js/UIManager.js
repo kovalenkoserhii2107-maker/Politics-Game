@@ -1020,8 +1020,7 @@ class UIManager {
     renderDevelopment(region, data) {
         const container = document.getElementById('development-panel');
         if (region.owner !== data.playerCountry) {
-            container.innerHTML = !data.countries[region.owner].playable && data.isNeighborToPlayer(region.id)
-                ? `<summary>Интеграция территории</summary><div class="development-card"><strong>Интеграция территории</strong><p>Территория без суверенного правительства. Установите управление за $500K и 10 влияния. Лояльность начнётся с 50%.</p><button class="mini-btn" data-action="integrate" data-region="${region.id}">Установить управление</button></div>` : '';
+            container.innerHTML = '';
             return;
         }
         const project = data.projects.find(p => p.regionId === region.id);

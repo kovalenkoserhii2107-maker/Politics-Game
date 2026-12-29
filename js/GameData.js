@@ -169,7 +169,7 @@ class GameData {
     static accusative(name) {
         if (name === 'Соединённые Штаты Америки') return 'США';
         return name.split(/([ -])/).map(w => (['Никарагуа', 'Папуа', 'Коста', 'Буркина'].includes(w) ? w
-            : w.replace(/ая$/, 'ую').replace(/я$/, 'ю').replace(/а$/, 'у'))).join('');
+            : w === 'Острова' || w === 'острова' ? w : w.replace(/ая$/, 'ую').replace(/я$/, 'ю').replace(/а$/, 'у'))).join('');
     }
 
     isHuman(cc) { return this.humans.includes(cc); }
@@ -1730,19 +1730,6 @@ class GameData {
         return { ok: true };
     }
 
-    integrateTerritory(regionId) {
-        const region = this.regions[regionId], player = this.countries[this.playerCountry];
-        if (this.gameOver || !region || region.owner === player.id || this.countries[region.owner].playable || !this.isNeighborToPlayer(regionId)) return { ok: false, reason: 'Нужна общая граница с территорией без правительства' };
-        if (player.influence < 10 || player.money < 500000) return { ok: false, reason: 'Нужно $500K и 10 влияния' };
-        const previous = region.owner;
-        player.influence -= 10;
-        player.money -= 500000;
-        this.setOwner(regionId, player.id);
-        region.loyalty = 0.5;
-        if (this.countries[previous].capital === regionId) this.onCapitalLost(previous);
-        return { ok: true };
-    }
-
     campaignProgress(cc = this.playerCountry) {
         const territories = Object.values(this.regions).filter(r => CountriesDB[r.originalOwner].playable);
         const controlled = territories.filter(r => r.owner === cc).length;
@@ -2033,6 +2020,7 @@ class GameData {
             FR: { infantry: 20, tanks: 6, artillery: 5, aviation: 14, antiair: 6 },
             NO: { infantry: 5, tanks: 1, artillery: 1, aviation: 3, antiair: 2 },
             KZ: { infantry: 8, tanks: 3, artillery: 3, aviation: 3, antiair: 3 },
+            TW: { infantry: 17, tanks: 6, artillery: 7, aviation: 14, antiair: 8 },
         };
 
         // Остальным странам — армия по населению с поправкой на богатство
@@ -2634,7 +2622,7 @@ GameData.SEAT_FIELDS = ['missions', 'stats', 'decisions', 'history', 'campaign']
 // Команды игрока → номер аргумента со страной (−1 — страна не указывается).
 GameData.COMMANDS = {
     queueRecruitment: 3, queueMovement: 3, queueAttack: 3, queueLanding: 3, queueRecon: -1, cancelOwnOrder: -1,
-    disband: 2, invest: 2, cancelProject: 1, integrateTerritory: -1, sendGarrison: 3, recallGarrison: 1,
+    disband: 2, invest: 2, cancelProject: 1, sendGarrison: 3, recallGarrison: 1,
     setTrade: 0, research: 0, startResearch: 0, cancelResearch: 0, setPolicy: 0, setTaxRate: 0,
     declareWar: 0, proposePeace: -1, diplomacyAction: -1, answerDecision: -1,
     nuclearBuild: 1, nuclearCancel: 0, nuclearStrike: 2,

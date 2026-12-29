@@ -2086,3 +2086,10 @@ test('switching country: not in multiplayer, not with an open decision; UN vote 
  const g=new GameData('UA',{cheat:true});assert.equal(g.switchCountry('US').ok,true);assert.equal(g.countries.US.money,RULES.CHEAT_MONEY);assert.ok(g.countries.UA.money<RULES.CHEAT_MONEY/10);
  for(const [a,b] of [['Украина','Украину'],['Соединённые Штаты Америки','США'],['Северная Корея','Северную Корею'],['Германия','Германию'],['Коста-Рика','Коста-Рику'],['Никарагуа','Никарагуа'],['Гвинея-Бисау','Гвинею-Бисау'],['Китай','Китай'],['Босния и Герцеговина','Боснию и Герцеговину']])assert.equal(GameData.accusative(a),b);
 });
+test('every country on the map can be continued, territories included',()=>{
+ const {GameData}=engine();const d=new GameData('UA');const all=Object.keys(d.countries).filter(cc=>d.regionsByCountry[cc].length);assert.ok(all.length>=180);
+ for(const cc of ['TW','PS','XK','GL','HK','MO','EH','FK','NC','PR'])assert.ok(all.includes(cc),cc);
+ for(const cc of all){if(cc===d.playerCountry)continue;d.decisions=[];const r=d.switchCountry(cc);assert.equal(r.ok,true,cc+' '+r.reason);assert.ok(d.missions.length>0,cc);const b=d.countryBalance(cc);assert.ok(Number.isFinite(b.income-b.expense),cc);}
+ GameData.validateSave(d.serialize());
+ assert.equal(GameData.accusative('Багамские Острова'),'Багамские Острова');assert.equal(GameData.accusative('Фолклендские острова'),'Фолклендские острова');assert.equal(GameData.accusative('Западная Сахара'),'Западную Сахару');
+});

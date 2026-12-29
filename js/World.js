@@ -49,6 +49,8 @@ const TRAIT_HINTS = {
     CH: ['isolationist', 'trader'], SG: ['trader'], NZ: ['isolationist', 'trader'], IS: ['isolationist'], LU: ['trader'],
     AE: ['trader', 'opportunist'], QA: ['trader'], JP: ['defensive', 'trader'], DE: ['trader', 'defensive'], KR: ['defensive', 'trader'],
     UA: ['defensive'], PL: ['defensive'], FI: ['defensive'], SE: ['defensive', 'trader'], NO: ['trader', 'defensive'], BY: ['defensive', 'opportunist'],
+    TW: ['defensive', 'trader'], HK: ['trader'], MO: ['trader'], PR: ['trader'], GL: ['isolationist'], FK: ['isolationist'], NC: ['isolationist', 'trader'],
+    EH: ['defensive'], PS: ['defensive'], XK: ['defensive'],
 };
 const TRAIT_WEIGHTS = { defensive: 34, trader: 26, opportunist: 20, isolationist: 12, expansionist: 8 };
 
@@ -70,6 +72,10 @@ const RELATIONS_2024 = [
     ['SA', 'YE', -40], ['IR', 'IQ', 25], ['IR', 'SY', 35], ['MA', 'DZ', -35], ['ET', 'ER', -35], ['EG', 'ET', -25], ['SD', 'SS', -30],
     ['VE', 'GY', -35], ['CO', 'VE', -25], ['RU', 'GE', -35], ['AF', 'PK', -20], ['RS', 'HR', -15], ['RW', 'CD', -35], ['CD', 'UG', -15],
     ['SO', 'ET', -15], ['TH', 'KH', -15], ['VN', 'KH', 10], ['BR', 'AR', 20], ['CL', 'BO', -15], ['PE', 'CL', -10],
+    // территории — в игре обычные страны, но со своим покровителем или спором
+    ['GL', 'DK', 70], ['GL', 'US', 20], ['PR', 'US', 70], ['FK', 'GB', 70], ['FK', 'AR', -35], ['NC', 'FR', 60], ['HK', 'CN', 60], ['MO', 'CN', 60],
+    ['TW', 'CN', -45], ['TW', 'JP', 30], ['PS', 'IL', -60], ['PS', 'EG', 25], ['PS', 'JO', 30], ['PS', 'SA', 25], ['PS', 'IR', 20],
+    ['XK', 'RS', -50], ['XK', 'AL', 60], ['XK', 'US', 40], ['XK', 'DE', 25], ['EH', 'MA', -50], ['EH', 'DZ', 45],
 ];
 
 class World {

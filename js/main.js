@@ -210,14 +210,13 @@ class GameCore {
             return;
         }
         if (action.startsWith('rg-')) { this.regionsAction(action, btn); return; }
-        if (['invest', 'cancel-project', 'integrate'].includes(action)) {
+        if (['invest', 'cancel-project'].includes(action)) {
             const id = btn.dataset.region;
             const result = action === 'invest' ? d.act('invest', id, btn.dataset.kind)
-                : action === 'integrate' ? d.act('integrateTerritory', id)
                 : { ok: d.act('cancelProject', id) };
             if (!result.ok) { this.ui.toast(result.reason || 'Проект недоступен'); return; }
             if (action === 'invest') this.fx(fx => fx.pop(id, '🏗️'));
-            this.ui.toast(action === 'invest' ? 'Строительство начато' : action === 'integrate' ? 'Территория интегрирована' : 'Средства возвращены');
+            this.ui.toast(action === 'invest' ? 'Строительство начато' : 'Средства возвращены');
             this.showRegion(id);
             this.loop.updateTopBarUI();
             this.map.refreshColors();
